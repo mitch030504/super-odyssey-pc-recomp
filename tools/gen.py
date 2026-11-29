@@ -48,7 +48,8 @@ class Module:
         self.lifter = Lifter(base, simd)
         # (tools/odyssey_patches.py: by address, for Odyssey's main in the builds it knows (1.0.0, 1.4.1) - other modules
         # are lifted unpatched)
-        self.build = n.build_id[:16]
+        # (clang/LLD builds may leave the build id all zeros: the embedded SDK version (~0x130000) then says who it is)
+        self.build = n.build_id[:16] or f'sdk{n.sdk_version:x}'
         self.patches = PATCHES_BY_BUILD.get(self.build, {})
         print(f'{name}: build {self.build}, Odyssey patches {"on" if self.patches else "off"}', file=sys.stderr)
         self.cache = {}
