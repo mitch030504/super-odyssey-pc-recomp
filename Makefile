@@ -371,6 +371,21 @@ $(BSD_TEST): $(BSD_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtim
 .PHONY: test-bsd
 test-bsd: $(BSD_TEST)
 	$(BSD_TEST)
+# The smoo.it server list (runtime/smooit.c): tests/smooit_test.c - the tolerant JSON parser (made-up *.example hosts
+# and documentation IPs: online / offline / settings-string states, escaped quotes, missing fields, more than 64
+# entries, garbage) and the online mod's keyboard prefill (each prompt, a non-mod header, host:port). No network, no
+# game files: download_https_file is stubbed.
+SMOOIT_TEST := $(B)/test_smooit$(if $(filter windows,$(PLATFORM)),.exe)
+$(SMOOIT_TEST): tests/smooit_test.c runtime/smooit.c runtime/smooit.h runtime/download.h runtime/paths.h \
+		runtime/settings.h runtime/rt.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-o $@ tests/smooit_test.c runtime/smooit.c -lpthread
+
+.PHONY: test-smooit
+test-smooit: $(SMOOIT_TEST)
+	$(SMOOIT_TEST)
+
 
 # ssl's IPC trace (runtime/services/ssl.c, ODYSSEY_SSL_TRACE): tests/ssl_trace_test.c drives ISslService, ISslContext
 # and ISslConnection directly - the objects, what the commands set, the trace stub's handshake error, and (in a forked

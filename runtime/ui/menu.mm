@@ -43,6 +43,7 @@ extern "C" {
 #include "../diagnostics.h"
 #include "../platform.h"
 #include "../settings.h"
+#include "../smooit.h"
 #include "../updater.h"
 #include "menu.h"
 #include "setup.h"
@@ -1938,6 +1939,76 @@ static void tab_audio(void) {
     opt_end();
 }
 
+// The online mod's server (runtime/smooit.h, settings smoo_server): smoo.it's public list, one row that starts the
+// download in the background and one refresh button. "Ask in the game" (the first choice, the empty setting) is
+// today's behaviour: the mod's own keyboard asks for the address. Picking a server only sets what the keyboard is
+// filled in with - the mod keeps its own copy in its save, so it is switched from the mod's menu, with this prefill.
+static void online_server_rows(void) {
+    const char *cur = g_settings.smoo_server;
+    if (!g_settings.online) {
+        opt_disable_next();
+        opt_action("Server", cur[0] ? cur : "Ask in the game", "Turn Online on to load the list.");
+        return;
+    }
+    // (the menu calls this every frame; smooit_refresh_start's 5-minute limit makes the repeated calls free, and the
+    // download itself runs on its own thread, so the menu never waits on the network)
+    smooit_refresh_start(false);
+    SmooServer srv[SMOOIT_MAX_SERVERS];
+    int n = smooit_list(srv, SMOOIT_MAX_SERVERS);
+    // Online ones first, then offline, then the list's unknown states; the file's order inside each (cheap and
+    // stable, at most 64 entries).
+    int order[SMOOIT_MAX_SERVERS], total = 0;
+    for (int rank = 0; rank < 3; rank++)
+        for (int i = 0; i < n; i++) {
+            int r = srv[i].state == SMOO_STATE_ONLINE ? 0 : srv[i].state == SMOO_STATE_OFFLINE ? 1 : 2;
+            if (r == rank) order[total++] = i;
+        }
+    static char labels[1 + SMOOIT_MAX_SERVERS][96];
+    static const char *names[1 + SMOOIT_MAX_SERVERS];
+    snprintf(labels[0], sizeof labels[0], "%s", "Ask in the game");
+    names[0] = labels[0];
+    int sel = 0;
+    for (int k = 0; k < total; k++) {
+        const SmooServer *s = &srv[order[k]];
+        snprintf(labels[1 + k], sizeof labels[1 + k], "%s:%d - %s", s->host, s->port,
+                 s->state == SMOO_STATE_ONLINE ? "online" : s->state == SMOO_STATE_OFFLINE ? "offline" : "unknown");
+        names[1 + k] = labels[1 + k];
+        char chosen[96];
+        snprintf(chosen, sizeof chosen, "%s:%d", s->host, s->port);
+        if (cur[0] && !strcmp(cur, chosen)) sel = 1 + k;
+    }
+    char status[256], extra[300] = "";
+    smooit_refresh_status(status, sizeof status);
+    if (smooit_refresh_busy()) snprintf(extra, sizeof extra, "\n\nRefreshing...");
+    else if (status[0]) snprintf(extra, sizeof extra, "\n\n%s", status);
+    char desc[1400];
+    snprintf(desc, sizeof desc,
+             "The list comes from smoo.it. The online mod asks for a server the first time and keeps it in its save. "
+             "To switch later, pick one here and then use the mod's own menu (pause menu -> the mod's settings -> "
+             "Change Server IP / Port): the keyboard comes filled in.%s%s",
+             cur[0] && sel == 0 ? "\n\nThe server saved now isn't in the list." : "", extra);
+    int choice = sel;
+    opt_next_dropdown();
+    if (opt_choice("Server", &choice, names, 1 + total, 0, desc, false)) {
+        if (choice == 0) {
+            g_settings.smoo_server[0] = 0;
+        } else if (choice - 1 < total) {
+            const SmooServer *s = &srv[order[choice - 1]];
+            snprintf(g_settings.smoo_server, sizeof g_settings.smoo_server, "%s:%d", s->host, s->port);
+        }
+        settings_save();
+    }
+    if (smooit_refresh_busy()) {
+        opt_disable_next();
+        opt_action("Refresh list", "Refreshing...",
+                   "Downloads the current list from smoo.it in the background, so the game doesn't pause. If it can't "
+                   "be reached, the last saved list stays in use.");
+    } else if (opt_action("Refresh list", "", "Downloads the current list from smoo.it in the background, so the game "
+                            "doesn't pause. If it can't be reached, the last saved list stays in use.")) {
+        smooit_refresh_start(true);
+    }
+}
+
 // Online (settings.c settings_online, settings_player_name; hle/nifm.c, services/acc.c): what a code mod's multiplayer
 // needs - the network, as a Switch with a connection has it (off: the vanilla Switch's, no connection), and the account
 // nickname the other players see. Both are read once a start, so a change is the next start's, and the section and rows
@@ -1971,6 +2042,7 @@ static void online_section(void) {
                                           "nickname. Up to 32 characters; empty: Link. Applies the next time the game starts.%s",
              name_pending ? "\n\nRestart the game to apply." : "");
     opt_text("Player name", g_settings.player_name, sizeof g_settings.player_name, "Link", name_desc);
+    online_server_rows();
 }
 
 // Mods (runtime/mods.h): the folders in mods/ with game files, each on or off (applies the next time the game starts);

@@ -205,6 +205,8 @@ typedef struct {
                          // ODYSSEY_GPU=<index> overrides)
     char player_name[33];  // the account nickname the game and a code mod's server see, as the Switch account's: at
                            // most 32 bytes of UTF-8; "" = Link (settings_player_name; services/acc.c; read at start)
+    char smoo_server[96];  // the online mod's server the menu picked, "host:port"; "" = no choice, ask in the game
+                           // (settings_smoo_server; runtime/smooit.c, hle/swkbd.c)
     // HDR (nvn/vulkan/device.c swapchain, exec.c present_view and the game's HDR composite, maxwell/translate.c
     // comp_hdr): an HDR10 window (PQ, BT.2020) where the display offers it, and the game's own highlights kept above
     // SDR white instead of its tone curve flattening them (native, not an expansion of the finished picture)
@@ -276,6 +278,10 @@ bool settings_online(void);  // the setting `online`, or ODYSSEY_ONLINE=0 / 1 (v
 // The account nickname (services/acc.c; a code mod's server shows it): ODYSSEY_PLAYER_NAME, else the setting
 // `player_name`, else "Link"; at most 32 bytes of UTF-8 (a character is never split)
 const char *settings_player_name(void);
+// The online mod's server for one run: ODYSSEY_SMOO_SERVER ("host:port"; empty = unset), else the setting `smoo_server`
+// ("" = no choice). Read when the mod's keyboard appears, so a choice made in the menu applies at once. The menu offers
+// smoo.it's list and the mod's own keyboard prompts are filled in from it (runtime/smooit.h); with "", nothing changes.
+const char *settings_smoo_server(void);
 // The game's dynamic resolution this run (read once; ODYSSEY_GAME_DYNRES=0 / =1 overrides)
 bool settings_game_dynres(void);
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
