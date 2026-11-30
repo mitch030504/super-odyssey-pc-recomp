@@ -153,7 +153,16 @@ and no matching server release. Progress and test setup: "SR-1.0.0" below.
 - **Two SR-1.0.0 clients on a local server:** `~/sopr-test-sr-a` and `-b`, each with a copy of a 1.0.0 save, on
   Sanae6's SmoOnlineServer at 127.0.0.1:1031 at the same time. Both connected, each shows the other's puppet with its name
   tag, the mod's debug menu works (ZR + Up; ZL + Right = the other player's page: online, same stage, live animation), no
-  crash. Not tested yet: checkpoint / regional-coin sync.
+  crash.
+- **Checkpoint sync works (2026-11-30):** `sh tools/smoo/sync_test.sh <outdir>` places client A on Cap Kingdom's
+  Top-Hat Tower flag (`ODYSSEY_TEST_PLACE`; positions from the stage map). A shows "You got the checkpoint Top-Hat
+  Tower", its mod log "Sending packet: Checkpoint Get"; B's mod log "Received packet ... Type: 14 ... Checkpoint Get" and
+  B's event log "SrA got the checkpoint Top-Hat Tower" (no "dropping" from its handler). The mod's own log comes from
+  `tools/smoo/modlog.py` (the mod connects to a log server on 127.0.0.1:3080).
+- **Regional coins: not verified.** In scenario 1 (the test saves) Cap Kingdom has no purple coins; warped to scenario 2
+  (`ODYSSEY_WARP=CapWorldHomeStage::2@700`) and placed at two coin groups' map positions, A collected none (no coin in
+  sight, counter 000, no packet). The positions may be relative to a parent, or the coins need more than the scenario.
+  Next: place by a coin actor's live position, or a save in a kingdom where they are plainly reachable.
 - **One smoo.it live session (owner-approved, once; ask again before any other):** client A as "RecompTest" on
   `schwegelbin.smoo.it:1027` for 3 minutes: "Socket Connected", 1/8 players, no socket errors, clean disconnect.
 
@@ -163,8 +172,9 @@ and no matching server release. Progress and test setup: "SR-1.0.0" below.
   instruction, so they are `{original, B T+4}` and the runtime's resolver needs no change.
 - Servers: smoo.it (api.smoo.it/servers.json) lists ~15 public servers, ports 1027-1029, running Sanae6's
   SmoOnlineServer. SR-1.0.0 keeps the vanilla packet types 0-12 and header; its types 13-16 (regional coins,
-  checkpoints, moon rock, game start) are forwarded by that server (logged as unknown), so they sync between SR
-  players without server state. KleinTimmi/Smoo-Plus-Server master has the speedrun packet set too.
+  checkpoints, moon rock, game start) are unknown to that server: its handler logs `KeyNotFoundException: '14'` and then
+  broadcasts the packet anyway (Server.cs, catch then Broadcast), so they sync between SR players without server state
+  (seen for the checkpoint, type 14). KleinTimmi/Smoo-Plus-Server master has the speedrun packet set too.
 - SMOO's `VersionList.sym` calls build `b424be15...` 1.3.0 (the update this PC's packages hold; the runtime labels it
   "v1.4.1"). SR-1.0.0 itself is built for game 1.0.0 only.
 
