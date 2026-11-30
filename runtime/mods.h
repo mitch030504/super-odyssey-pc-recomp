@@ -31,6 +31,7 @@ typedef struct {
     int code_state;  // its exefs/ (MOD_CODE_*)
     int code_blocked;  // a code mod that is known but can't run: another code mod is on too
     char code_name[64];  // a known code mod's name ("SMOO-Plus 0.6.0-pre"), "" if none
+    char code_game[16];  // the game version a known code mod is for ("1.0.0"), "" if none
     uint8_t code_sha256[32];  // its exefs/subsdk4's sha256, hashed once at the scan (what code_state matched)
     // of them: replacing a game file / new / also in a mod before it in the list (that one's is used) / in a folder
     // the game doesn't have (left out)

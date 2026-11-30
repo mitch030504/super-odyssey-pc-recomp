@@ -328,25 +328,41 @@ int main(void) {
             check(copy_file(sub, at), "the release's subsdk4 in it");
         }
 
+        // Which known release the folder is (CODEMOD_EXPECT, default 0.6.0-pre): its name and its sha256's first bytes,
+        // written out here so the test doesn't take them from the table it checks.
+        static const struct { const char *name, *sha8; } RELEASES[] = {
+            {"SMOO-Plus 0.6.0-pre", "03065ed4"},
+            {"SMOO-Plus SR-1.0.0", "552e8cb3"},
+        };
+        const char *expect_name = getenv("CODEMOD_EXPECT");
+        if (!expect_name || !*expect_name) expect_name = "SMOO-Plus 0.6.0-pre";
+        const char *expect_sha8 = NULL;
+        for (size_t r = 0; r < sizeof RELEASES / sizeof RELEASES[0]; r++)
+            if (!strcmp(RELEASES[r].name, expect_name)) expect_sha8 = RELEASES[r].sha8;
+        check(expect_sha8 != NULL, "CODEMOD_EXPECT \"%s\" is a release this test knows", expect_name);
+        if (!expect_sha8) expect_sha8 = "--------";
+        char expect_lib[32];
+        snprintf(expect_lib, sizeof expect_lib, "odyssey_game-%s", expect_sha8);
+
         int n = mods_count();
         const ModInfo *m = NULL;
         for (int i = 0; i < n; i++)
             if (!strcmp(mods_get(i)->id, "atmosphere/contents/0100000000010000/romfs")) m = mods_get(i);
         check(n == 1 && m && m->romfs && (int)m->code, "mods_count: %d (the mod: %s, %d files, code)", n,
               m ? m->id : "(none)", m ? m->files : 0);
-        check(m && m->code_state == MOD_CODE_ACTIVE && !m->code_blocked && !strcmp(m->code_name, "SMOO-Plus 0.6.0-pre"),
+        check(m && m->code_state == MOD_CODE_ACTIVE && !m->code_blocked && !strcmp(m->code_name, expect_name),
               "its code: %s, %s", m && m->code_state == MOD_CODE_ACTIVE ? "known for this game (ACTIVE)" : "not known",
               m ? m->code_name : "(none)");
         CodeModState st;
         check(mods_codemod_scan(&st), "mods_codemod_scan: one code mod runs at this start");
-        check(st.mod && !memcmp(st.sha, "03065ed4", 8), "its sha256 begins %.8s (03065ed4)", st.sha);
+        check(st.mod && !memcmp(st.sha, expect_sha8, 8), "its sha256 begins %.8s (%s)", st.sha, expect_sha8);
         check(st.mod && !memcmp(st.sha256, st.mod->sha256, 32), "the file's sha256 is the known mod's");
         check(st.mod && st.mod->game_buildid == CODEMOD_GAME_100_MAIN_BUILDID, "for game %#llx",
               (unsigned long long)(st.mod ? st.mod->game_buildid : 0));
         check(st.manifest_hash == 0 && st.mod && strstr(st.mod->manifest, "smoo-plus"), "no manifest file yet (%s): no sites",
               st.mod ? st.mod->manifest : "");
         char lib[64];
-        check(codemod_lib_name(lib, sizeof lib, st.sha) && strstr(lib, "odyssey_game-03065ed4"), "its library: %s",
+        check(codemod_lib_name(lib, sizeof lib, st.sha) && strstr(lib, expect_lib), "its library: %s",
               codemod_lib_name(lib, sizeof lib, st.sha) ? lib : "(none)");
         char id[CODEMOD_ID_MAX], sha[17];
         int len = st.mod ? codemod_lib_id(id, sizeof id, gamelib_id(), st.mod->sha256, st.manifest_hash) : 0;

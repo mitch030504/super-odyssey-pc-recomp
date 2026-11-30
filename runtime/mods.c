@@ -264,6 +264,7 @@ static int code_state(ModInfo *m, const CodeMod *(*known)(const uint8_t sha256[3
         return MOD_CODE_UNKNOWN;
     }
     snprintf(m->code_name, sizeof m->code_name, "%s", cm->name);
+    snprintf(m->code_game, sizeof m->code_game, "%s", cm->game_name);
     m->code_state = game_matches(cm) ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_GAME;
     return m->code_state;
 }
@@ -350,7 +351,11 @@ static void scan_once(void) {
         for (int i = 0; i < n; i++) {
             const char *state = "";
             if (!v[i].romfs) state = " - code patches only, can't be used";
-            else if (v[i].code_state == MOD_CODE_NEEDS_GAME) state = " (its code mod is for game 1.0.0, and these game files aren't)";
+            else if (v[i].code_state == MOD_CODE_NEEDS_GAME) {
+                static char why[96];  // (one line at a time: LOG below prints it before the next mod's)
+                snprintf(why, sizeof why, " (its code mod is for game %s, and these game files aren't)", v[i].code_game);
+                state = why;
+            }
             else if (v[i].code_state == MOD_CODE_UNKNOWN) state = " (its code mod isn't one this version knows: can't be used)";
             else if (v[i].code_state == MOD_CODE_OTHER) state = " (its code mod isn't a subsdk4: can't be used)";
             else if (v[i].code_blocked) state = " (another code mod is on: only one can run)";
@@ -377,7 +382,7 @@ bool mods_codemod_scan(CodeModState *state) {
         else if (g_mods[i].code_state == MOD_CODE_NEEDS_GAME) {
             on++;
             LOG("[mods] %s is on, and its code mod is for game %s (these game files aren't): the game code stays the "
-                "vanilla library's\n", g_mods[i].name, g_mods[i].code_name);
+                "vanilla library's\n", g_mods[i].name, g_mods[i].code_game);
         }
     }
     if (on > 1) {  // (not with the other one on: one at a time, and only one runs; single_mod_rule says which)
