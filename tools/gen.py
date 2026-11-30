@@ -528,7 +528,8 @@ class Module:
             out.append('    __attribute__((musttail)) return rt_dispatch(c);')
         out.append('}')
         self._refs = refs
-        wrapper = ORIGINAL_WRAPPERS_BY_BUILD.get(self.build, {}).get(entry)
+        wrapper = (ORIGINAL_WRAPPERS_BY_BUILD.get(self.build, {}).get(entry) or
+                   ORIGINAL_WRAPPERS_REL_BY_BUILD.get(self.build, {}).get(entry - self.base))
         if wrapper:
             out = wrap_original(entry, out, wrapper)
         if sites and entry in sites.entry:
@@ -538,7 +539,7 @@ class Module:
         return out
 
 
-from odyssey_patches import HLE_BY_BUILD, PATCHES_BY_BUILD, ORIGINAL_WRAPPERS_BY_BUILD
+from odyssey_patches import HLE_BY_BUILD, PATCHES_BY_BUILD, ORIGINAL_WRAPPERS_BY_BUILD, ORIGINAL_WRAPPERS_REL_BY_BUILD
 
 
 def wrap_original(entry, body, wrapper):

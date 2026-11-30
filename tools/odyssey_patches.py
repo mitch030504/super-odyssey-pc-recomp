@@ -262,6 +262,17 @@ ORIGINAL_WRAPPERS_BY_BUILD = {
     },
 }
 
+# A code mod's module, by its offset from the module's base (the base is chosen at load: runtime/codemod.c subsdk4_base,
+# gen.py's base argument). The key is gen.py's build name: these clang modules have no build id, so it is the embedded
+# SDK version ('sdk910d1' = SMOO-Plus SR-1.0.0's subsdk4, sha256 552e8cb3...; 0.6.0-pre's is 'sdk9a432').
+ORIGINAL_WRAPPERS_REL_BY_BUILD = {
+    # SR-1.0.0's import stub for GameDataFunction::getNextStageName: its loading screen (SpeedbootLoad) reads the first
+    # byte of the answer, which is NULL on a save with no next stage (a first boot): runtime/hle/smoo_fixes.c
+    'sdk910d1': {
+        0x8cdc0: 'smoo_sr_next_stage_name',
+    },
+}
+
 def _coop_camera(gen, addr):
     return ('void odyssey_coop_near_zero(Cpu *); '
             f'c->x[30] = 0x{addr + 4:x}ull; odyssey_coop_near_zero(c);')

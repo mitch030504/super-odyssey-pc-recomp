@@ -180,7 +180,7 @@ and no matching server release. Progress and test setup: "SR-1.0.0" below.
   used.
 
 
-**A first boot without a save crashes SR-1.0.0 (the mod, not the recomp).** On a data root with an empty `save_0`,
+**A first boot without a save crashed SR-1.0.0 (a bug in the mod; worked around since 2026-11-30, below).** On a data root with an empty `save_0`,
 client A connected and then took `signal 11 accessing 0` in the mod's `SpeedbootLoad::getStageName()`
 (`src/speedboot/SpeedbootLoad.cpp:79`, lifted `f_700381fc30`, guest lr 0x700381fc70) at frame 2:
 - the mod's loading screen calls `GameDataFunction::getNextStageName()` every frame of its Decrease nerve and wraps the
@@ -190,7 +190,17 @@ client A connected and then took `signal 11 accessing 0` in the mod's `Speedboot
 
 With any existing 1.0.0 save the same build boots straight into `CapWorldHomeStage` (frame ~400, 60 fps). A Switch
 has nothing mapped at address 0 either, so the mod likely crashes there too on a new save (not checked: no Switch).
-**For tests: give each SR data root a save** (a copy of `~/sopr-test-100/save/save_0`). Not worked around in the runtime.
+The bug is in the mod's source (SR's `getStageName` dropped 0.6.0-pre's NULL check; upstream `speedrun-clean` still has
+it), so a Switch likely crashes the same way.
+
+**Worked around (2026-11-30):** gen.py wraps SR's import stub for `getNextStageName` (subsdk4 + 0x8cdc0,
+`tools/odyssey_patches.py` ORIGINAL_WRAPPERS_REL_BY_BUILD, key `sdk910d1`) with `runtime/hle/smoo_fixes.c`: at the
+loading screen's two calls only (return addresses + 0x1fc70 / + 0x1fed4) a NULL answer becomes an empty string, which
+the mod already treats as "fall back to the current stage" (0.6.0-pre's behaviour). The mod's third caller
+(`HakoniwaSequenceSpeedboot::exeLoadStage`) checks NULL itself and still gets it. Verified: a data root with no save
+boots through the loading screen (100%) to the new game's "Start / Start in Assist Mode" page, connected to the local
+server; the log says `[codemod] SMOO-Plus SR-1.0.0: the loading screen asked for the next stage of a save with none`.
+Vanilla generation byte-identical (`check_vanilla.sh` 0). Needs a regenerated subsdk4 (`make codemod ...`).
 
 **Also seen:** a client still doing its one-time shader preparation (a fresh data root) ignored `timeout`'s SIGTERM and
 played on; a second SIGTERM ended it. Warm the cache (one run) before timed multi-client tests.
