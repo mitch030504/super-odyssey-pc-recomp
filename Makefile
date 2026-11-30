@@ -95,25 +95,13 @@ CODEMOD_MODS  := $(if $(wildcard $(GEN)/main-modded/*.c),main) $(if $(wildcard $
 CODEMOD_SUBSDK0 := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(wildcard $(GEN)/subsdk0/*.c)))
 CODEMOD_ENTRY   := $(B)/obj/codemod/gamelib_entry.o
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
-            $(wildcard runtime/net/*.c) \
             $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c
 RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/hle/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) \
-            $(wildcard runtime/net/*.h) \
             $(wildcard runtime/nvn/maxwell/*.h) $(wildcard runtime/nvn/vulkan/*.h) $(wildcard runtime/ui/*.h)
 UI_SRC   := $(wildcard runtime/ui/*.mm)
 UI_OBJ   := $(patsubst runtime/%.mm,$(B)/rt/%.o,$(UI_SRC))
 IMGUI_OBJ := $(B)/imgui/imgui.o $(B)/imgui/imgui_draw.o $(B)/imgui/imgui_tables.o $(B)/imgui/imgui_widgets.o \
              $(B)/imgui/imgui_impl_sdl3.o
-# Mbed TLS 3.6 (third_party/mbedtls, vendored unchanged): every library object, as imgui's, linked into the app on every
-# platform. runtime/net/tls.c is the only runtime user for now (the ssl service's client, docs/NEXTENDO.md B2).
-MBEDTLS_SRC := $(wildcard third_party/mbedtls/library/*.c)
-MBEDTLS_OBJ := $(patsubst third_party/mbedtls/library/%.c,$(B)/mbedtls/%.o,$(MBEDTLS_SRC))
-# Monocypher 4.0.2 (third_party/monocypher, CC0 / BSD-2, vendored unchanged): Ed25519 with SHA-512 for Nextendo's
-# signed catalog (runtime/net/nextendo_catalog.c). The optional file is the standard Ed25519 API; plain Monocypher
-# signs with BLAKE2b, which Nextendo does not use.
-MONOCYPHER_SRC := third_party/monocypher/monocypher.c third_party/monocypher/optional/monocypher-ed25519.c
-MONOCYPHER_OBJ := $(patsubst third_party/monocypher/%.c,$(B)/monocypher/%.o,$(MONOCYPHER_SRC))
-$(B)/rt/net/nextendo_catalog.o: RTFLAGS += -Ithird_party/monocypher -Ithird_party/monocypher/optional
 
 ifeq ($(PLATFORM),macos)
 SDL      := $(or $(DEPS),/opt/homebrew/opt/sdl3)
@@ -155,7 +143,7 @@ OSFLAGS  := -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S 
 GENARCH  ?= -march=x86-64-v3  # AVX2 + FMA for the lifted FP/SIMD code (simd.h); override for older CPUs
 GENFLAGS += -D_FILE_OFFSET_BITS=64 $(GENARCH)
 LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
-            -lvulkan-1 -lwinmm -lole32 -lruntimeobject -lshell32 -lcomdlg32 -luuid -lshaderc_shared -l:libzstd.a -lpdh -lbcrypt -lwinhttp -lwintrust -lcrypt32 -lws2_32 \
+            -lvulkan-1 -lwinmm -lole32 -lruntimeobject -lshell32 -lcomdlg32 -luuid -lshaderc_shared -l:libzstd.a -lpdh -lbcrypt -lwinhttp -lwintrust -lcrypt32 \
             $(if $(CONSOLE),,-Wl$(comma)--subsystem$(comma)windows)  # no console window (log -> SuperOdysseyRecomp.log); CONSOLE=1: one
 BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
@@ -198,7 +186,7 @@ RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
 # (Windows: library headers' own paths, e.g. an assert's __FILE__ in vk_mem_alloc.h, name MSYS2's folder - which can be
 # in the builder's user folder: written as /msys64 instead; tools/dist_check_paths.sh checks the release)
 PREFIX_MAP := $(if $(filter windows,$(PLATFORM)),-ffile-prefix-map=$(shell cygpath -m / 2>/dev/null)=/msys64)
-RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn -Ithird_party/mbedtls/include $(DEPINC) $(OSFLAGS) $(PREFIX_MAP)
+RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(PREFIX_MAP)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC) $(PREFIX_MAP)
 
 all: $(EXE) $(if $(strip $(GEN_SRC)),$(GAMELIB))  # (strip: with no game code yet GEN_SRC is " ", which $(if) counts as set)
@@ -256,7 +244,7 @@ $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MBEDTLS_OBJ) $(MONOCYPHER_OBJ)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
@@ -282,15 +270,6 @@ $(B)/imgui/imgui_impl_%.o: $(IMGUI)/backends/imgui_impl_%.cpp
 $(B)/imgui/imgui_impl_metal.o: $(IMGUI)/backends/imgui_impl_metal.mm
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -fobjc-arc -c $< -o $@
-
-# Vendored mbedTLS: its own flags (no -Wall: not our code), every library/*.c as its own object.
-$(B)/mbedtls/%.o: third_party/mbedtls/library/%.c third_party/mbedtls/include/mbedtls/mbedtls_config.h
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -Ithird_party/mbedtls/include -Ithird_party/mbedtls/library -c $< -o $@
-# Vendored Monocypher: its own flags (no -Wall: not our code).
-$(B)/monocypher/%.o: third_party/monocypher/%.c
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -Ithird_party/monocypher -Ithird_party/monocypher/optional -c $< -o $@
 
 # Python: tools/venv (macOS, Linux: bin/python, Windows: Scripts/python.exe)
 PY := $(firstword $(wildcard tools/venv/bin/python) $(wildcard tools/venv/Scripts/python.exe))
@@ -363,7 +342,7 @@ $(B)/ptbr-test.o: tools/test_ptbr_install.c runtime/ptbr_install.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 
 PTBR_TEST := $(B)/test_ptbr_install$(if $(filter windows,$(PLATFORM)),.exe)
-$(PTBR_TEST): $(filter-out $(B)/rt/main.o,$(RT_OBJ)) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MBEDTLS_OBJ) $(MONOCYPHER_OBJ) $(B)/ptbr-test-main.o $(B)/ptbr-test.o
+$(PTBR_TEST): $(filter-out $(B)/rt/main.o,$(RT_OBJ)) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(B)/ptbr-test-main.o $(B)/ptbr-test.o
 	$(CXX) -o $@ $^ $(filter-out -Wl$(comma)--out-implib% -Wl$(comma)--subsystem%,$(LDFLAGS))
 
 .PHONY: test-ptbr-installer
@@ -383,23 +362,6 @@ $(BSD_TEST): $(BSD_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtim
 .PHONY: test-bsd
 test-bsd: $(BSD_TEST)
 	$(BSD_TEST)
-# Nextendo's DNS redirection (runtime/net/dns_redirect.c; docs/NEXTENDO.md, B1): tests/dns_redirect_test.c - the rule
-# table (the namespaces at any depth, the bare domain, case, the trailing dot, look-alikes, the two NAT rules, the BAAS
-# rewrite), the target names from the environment (twice: the defaults, then an override), the per-IP SNI map, and
-# sfdnsres's answers through tests/host_netdb.h. No network and no game files.
-DNS_REDIRECT_TEST_SRC := tests/dns_redirect_test.c tests/bsd_test_stubs.c runtime/services/sfdnsres.c \
-                         runtime/net/dns_redirect.c runtime/kernel.c
-DNS_REDIRECT_TEST := $(B)/test_dns_redirect$(if $(filter windows,$(PLATFORM)),.exe)
-$(DNS_REDIRECT_TEST): $(DNS_REDIRECT_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtime/cpu.h runtime/rt.h \
-		runtime/platform.h runtime/settings.h runtime/services/sfdnsres.h runtime/net/dns_redirect.h tests/host_netdb.h
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -DBSD_TEST_NO_HOST_NETDB -Itests -Iruntime -Iruntime/nvn $(OSFLAGS) \
-		-DDNS_REDIRECT_REAL -o $@ $(DNS_REDIRECT_TEST_SRC) $(if $(filter windows,$(PLATFORM)),-lws2_32,) -lpthread
-
-.PHONY: test-dns-redirect
-test-dns-redirect: $(DNS_REDIRECT_TEST)
-	$(DNS_REDIRECT_TEST)
-	ODYSSEY_NEXTENDO_HOST=nex.test.example ODYSSEY_NEXTENDO_NAT_HOST=nat.test.example $(DNS_REDIRECT_TEST) --env
 # The smoo.it server list (runtime/smooit.c): tests/smooit_test.c - the tolerant JSON parser (made-up *.example hosts
 # and documentation IPs: online / offline / settings-string states, escaped quotes, missing fields, more than 64
 # entries, garbage) and the online mod's keyboard prefill (each prompt, a non-mod header, host:port). No network, no
@@ -418,83 +380,17 @@ test-smooit: $(SMOOIT_TEST)
 
 # ssl's IPC trace (runtime/services/ssl.c, ODYSSEY_SSL_TRACE): tests/ssl_trace_test.c drives ISslService, ISslContext
 # and ISslConnection directly - the objects, what the commands set, the trace stub's handshake error, and (in a forked
-# child, because the switch is read once) the generic stub's answer with the trace off. tests/ssl_trace_stubs.c stands
-# in for the Nextendo layer ssl.c calls (off in this test). No game files, no network.
+# child, because the switch is read once) the generic stub's answer with the trace off. No game files, no network.
 SSL_TRACE_TEST := $(B)/test_ssl_trace$(if $(filter windows,$(PLATFORM)),.exe)
-$(SSL_TRACE_TEST): tests/ssl_trace_test.c tests/ssl_trace_stubs.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c runtime/ipc.h \
+$(SSL_TRACE_TEST): tests/ssl_trace_test.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c runtime/ipc.h \
 		runtime/kernel.h runtime/hle.h runtime/rt.h runtime/cpu.h runtime/platform.h runtime/nxcrypto.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
-		-o $@ tests/ssl_trace_test.c tests/ssl_trace_stubs.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c -lpthread
+		-o $@ tests/ssl_trace_test.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c -lpthread
 
 .PHONY: test-ssl-trace
 test-ssl-trace: $(SSL_TRACE_TEST)
 	$(SSL_TRACE_TEST)
-
-# The TLS client layer (runtime/net/tls.c) on vendored mbedTLS: tests/tls_test.c makes a CA and server certificates with
-# the same library, runs a TLS echo server on 127.0.0.1 and checks handshakes, SNI, ALPN, pin refusal and both socket
-# modes. Run from the checkout root (nextendo_trust_load reads data/nextendo). No game files, no outside network.
-TLS_TEST_SRC := tests/tls_test.c runtime/net/tls.c runtime/net/nextendo_trust.c
-TLS_TEST := $(B)/test_tls$(if $(filter windows,$(PLATFORM)),.exe)
-$(TLS_TEST): $(TLS_TEST_SRC) runtime/net/tls.h runtime/net/nextendo_trust.h runtime/paths.h $(MBEDTLS_OBJ)
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Itests -Iruntime -Ithird_party/mbedtls/include \
-		$(OSFLAGS) -o $@ $(TLS_TEST_SRC) $(MBEDTLS_OBJ) $(if $(filter windows,$(PLATFORM)),-lws2_32 -lbcrypt,) -lpthread
-
-.PHONY: test-ssl
-test-ssl: $(TLS_TEST)
-	$(TLS_TEST)
-# Nextendo's signed catalog (runtime/net/nextendo_catalog.c) and the HTTPS layer's curl config builder
-# (runtime/net/https.c): tests/nextendo_catalog_test.c makes a throwaway Ed25519 key with the vendored Monocypher, signs
-# a good envelope and each refusal (a changed payload/signature byte, a wrong key id/document type, revision 0,
-# expiry, missing fields, bad base64, truncation), checks the version rules and the real catalog fixture. No network.
-NEXTENDO_CATALOG_TEST_SRC := tests/nextendo_catalog_test.c runtime/net/nextendo_catalog.c runtime/net/https.c \
-                             third_party/monocypher/monocypher.c third_party/monocypher/optional/monocypher-ed25519.c
-NEXTENDO_CATALOG_TEST := $(B)/test_nextendo_catalog$(if $(filter windows,$(PLATFORM)),.exe)
-$(NEXTENDO_CATALOG_TEST): $(NEXTENDO_CATALOG_TEST_SRC) runtime/net/nextendo_catalog.h runtime/net/https.h runtime/paths.h
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Itests -Iruntime \
-		-Ithird_party/monocypher -Ithird_party/monocypher/optional $(OSFLAGS) \
-		-o $@ $(NEXTENDO_CATALOG_TEST_SRC) $(if $(filter windows,$(PLATFORM)),-lwinhttp -lws2_32,-lpthread)
-
-.PHONY: test-nextendo-catalog
-test-nextendo-catalog: $(NEXTENDO_CATALOG_TEST)
-	$(NEXTENDO_CATALOG_TEST)
-
-# The ssl service in its Nextendo mode (runtime/services/ssl.c, settings_nextendo): tests/ssl_service_test.c drives
-# ISslService, ISslContext and ISslConnection with a real TLS server on 127.0.0.1 and the guest's socket made by bsd.c's
-# own Socket / Connect handlers. ODYSSEY_ONLINE=1 ODYSSEY_NEXTENDO=1 turn it on, and ssl_test_set_trust gives it the
-# test's own CA (data/nextendo is never read). Run from the checkout root. No game files, no outside network.
-SSL_SERVICE_TEST_SRC := tests/ssl_service_test.c runtime/services/ssl.c runtime/services/bsd.c runtime/ipc.c \
-		runtime/nxcrypto.c runtime/settings.c runtime/net/tls.c runtime/net/nextendo_trust.c
-SSL_SERVICE_TEST := $(B)/test_ssl_service$(if $(filter windows,$(PLATFORM)),.exe)
-$(SSL_SERVICE_TEST): $(SSL_SERVICE_TEST_SRC) runtime/services/bsd.h runtime/net/tls.h runtime/net/nextendo_trust.h \
-		runtime/settings.h runtime/ipc.h runtime/hle.h runtime/rt.h runtime/cpu.h runtime/platform.h runtime/paths.h \
-		runtime/nxcrypto.h runtime/input_bind.h $(MBEDTLS_OBJ)
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Itests -Iruntime -Iruntime/nvn \
-		-Ithird_party/mbedtls/include $(DEPINC) $(OSFLAGS) \
-		-o $@ $(SSL_SERVICE_TEST_SRC) $(MBEDTLS_OBJ) $(if $(filter windows,$(PLATFORM)),-lws2_32 -lbcrypt,) -lSDL3 -lm -lpthread
-
-.PHONY: test-ssl-service
-test-ssl-service: $(SSL_SERVICE_TEST)
-	ODYSSEY_ONLINE=1 ODYSSEY_NEXTENDO=1 $(SSL_SERVICE_TEST)
-# The Nextendo BAAS id_token (runtime/net/idtoken.c) and acc's Nextendo path (runtime/services/acc.c; docs/NEXTENDO.md,
-# B4): tests/acc_idtoken_test.c builds a token with a generated key and checks every claim and the RS256 signature,
-# the key/ids files, and the acc / IAsyncContext handlers directly - the cache, a changed nx2 or tv, no provider,
-# provider false, an unknown display version, and Nextendo off. No network and no game files.
-ACC_IDTOKEN_TEST_SRC := tests/acc_idtoken_test.c runtime/services/acc.c runtime/net/idtoken.c
-ACC_IDTOKEN_TEST := $(B)/test_acc_idtoken$(if $(filter windows,$(PLATFORM)),.exe)
-$(ACC_IDTOKEN_TEST): $(ACC_IDTOKEN_TEST_SRC) runtime/services/acc.h runtime/net/idtoken.h runtime/hle.h runtime/ipc.h \
-		runtime/kernel.h runtime/cpu.h runtime/rt.h runtime/platform.h runtime/settings.h runtime/paths.h $(MBEDTLS_OBJ)
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Itests -Iruntime \
-		-Ithird_party/mbedtls/include $(OSFLAGS) -o $@ $(ACC_IDTOKEN_TEST_SRC) $(MBEDTLS_OBJ) \
-		$(if $(filter windows,$(PLATFORM)),-lws2_32 -lbcrypt,) -lpthread
-
-.PHONY: test-acc-idtoken
-test-acc-idtoken: $(ACC_IDTOKEN_TEST)
-	$(ACC_IDTOKEN_TEST)
 
 # The account nickname setting (runtime/settings.c settings_player_name; the menu's Mods tab, Player name):
 # tests/settings_player_name_test.c includes settings.c itself (its read-once values started over between checks) -
@@ -508,20 +404,6 @@ $(SETTINGS_NAME_TEST): tests/settings_player_name_test.c runtime/settings.c runt
 .PHONY: test-settings-player-name
 test-settings-player-name: $(SETTINGS_NAME_TEST)
 	$(SETTINGS_NAME_TEST)
-
-# The display version in control.nacp (runtime/nxpkg.c nacp_display_version; docs/NEXTENDO.md, B4): tests/nacp_test.c -
-# "1.4.1", a full 16-byte field with no NUL, space padding, an empty field, a non-ASCII byte and a short buffer. The real
-# nxpkg.c and nxcrypto.c are linked; no game files and no keys.
-NACP_TEST := $(B)/test_nacp$(if $(filter windows,$(PLATFORM)),.exe)
-$(NACP_TEST): tests/nacp_test.c runtime/nxpkg.c runtime/nxpkg.h runtime/nxcrypto.c runtime/nxcrypto.h runtime/rt.h \
-		runtime/platform.h runtime/cpu.h
-	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
-		-o $@ tests/nacp_test.c runtime/nxpkg.c runtime/nxcrypto.c $(if $(filter windows,$(PLATFORM)),-lws2_32,) -lpthread
-
-.PHONY: test-nacp
-test-nacp: $(NACP_TEST)
-	$(NACP_TEST)
 
 # Code mods' live sites (runtime/codemod_sites.c; docs/SMOO-PLUS-PORT.md, section 4): tests/codemod_sites_test.c - the
 # words a mod writes, each checked (registers against Unicorn, an emulator; a CMP's flags against the encoding; the jumps

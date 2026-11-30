@@ -131,13 +131,54 @@ the same servers. Owner's decisions:
   at boot), the mod's settings window.
 - Later: game 1.4.1.
 
-**Next (owner, 2026-11-30): switch to SR-1.0.0**, the newest official release (speedrun-only: shared moons,
-checkpoints and regional coins, scenario sync, no gamemodes, twists or capture sync), keeping 0.6.0-pre recognised.
-The default branch's newest commit was ruled out: no official build, a changed cap packet layout (can't play with
-0.6.0-pre players) and no matching server release. Steps: [NEXTENDO.md](NEXTENDO.md), Part A. SMOO's `VersionList.sym` calls build `b424be15…` 1.3.0;
-  check that first.
+**Switched to SR-1.0.0 (owner, 2026-11-30)**, the newest official release (speedrun-only: shared moons, checkpoints
+and regional coins, scenario sync, no gamemodes, twists or capture sync), keeping 0.6.0-pre recognised. The default
+branch's newest commit was ruled out: no official build, a changed cap packet layout (can't play with 0.6.0-pre players)
+and no matching server release. Progress and test setup: "SR-1.0.0" below.
 
-## SR-1.0.0 (2026-11-30, third session)
+## SR-1.0.0 (2026-11-30)
+
+**Done (local commits on `smoo-plus`)**
+- 99470b1 manifest `data/mods/smoo-plus/SR-1.0.0.json` (`tools/mod_sites.py --release SR-1.0.0`): 39 sites, nothing
+  unresolved.
+- 69ba54d SR-1.0.0 is a known code mod (sha256 552e8cb3..., the same `subsdk4` in both release zips).
+- 3e0602d smoo.it server picker: Mods > Online > Server (live list from api.smoo.it); the mod's server keyboards come
+  filled in with the pick.
+- 39cf764 `tools/gen.py`: in a code mod's module, a direct `b`/`bl` to a zero word of the image (SR-1.0.0 calls its
+  static trampoline backups with `bl backup`, 392 times) goes through `rt_dispatch`, so the resolver runs the hooked
+  function's original. Vanilla code byte-identical (`check_vanilla.sh` 0). The Makefile's `gen-codemod` generates the
+  vanilla subsdk0 a fresh `make codemod` was missing.
+- 5a9177e `ODYSSEY_TRACE_IPC=1` (one line per service command) and an `ssl` trace stub (`ODYSSEY_SSL_TRACE=1`): dev
+  switches for any online code.
+- **Two SR-1.0.0 clients on a local server:** `~/sopr-test-sr-a` and `-b`, each with a copy of a 1.0.0 save, on
+  Sanae6's SmoOnlineServer at 127.0.0.1:1031 at the same time. Both connected, each shows the other's puppet with its name
+  tag, the mod's debug menu works (ZR + Up; ZL + Right = the other player's page: online, same stage, live animation), no
+  crash. Not tested yet: checkpoint / regional-coin sync.
+- **One smoo.it live session (owner-approved, once; ask again before any other):** client A as "RecompTest" on
+  `schwegelbin.smoo.it:1027` for 3 minutes: "Socket Connected", 1/8 players, no socket errors, clean disconnect.
+
+**Findings**
+- LibHakkun 6c232a22 (SR's pin): OS edges unchanged (`test-codemod-os` 71/71 with SR). Hook backups are a static
+  5-word block per hook that relocates the overwritten word; all 30 SR trampoline targets start with a plain
+  instruction, so they are `{original, B T+4}` and the runtime's resolver needs no change.
+- Servers: smoo.it (api.smoo.it/servers.json) lists ~15 public servers, ports 1027-1029, running Sanae6's
+  SmoOnlineServer. SR-1.0.0 keeps the vanilla packet types 0-12 and header; its types 13-16 (regional coins,
+  checkpoints, moon rock, game start) are forwarded by that server (logged as unknown), so they sync between SR
+  players without server state. KleinTimmi/Smoo-Plus-Server master has the speedrun packet set too.
+- SMOO's `VersionList.sym` calls build `b424be15...` 1.3.0 (the update this PC's packages hold; the runtime labels it
+  "v1.4.1"). SR-1.0.0 itself is built for game 1.0.0 only.
+
+**Test setup on this PC**
+- `~/sopr-test-sr-a`, `~/sopr-test-sr-b` (SR clients, game 1.0.0 via `extracted -> ~/sopr-test-100/extracted`, each
+  with a save and a warm shader cache): start them **from the checkout** (the manifest is found relative to the working
+  folder) with `ODYSSEY_GAME_LIB=$PWD/build/sr/odyssey_game.so` (the modded library is
+  `build/sr/odyssey_game-552e8cb3.so`). The app works in the data root, so screenshots land in `<root>/build/frames`.
+- `~/sopr-test-100` / `-100b`: 0.6.0-pre clients.
+- Local servers: Sanae6/SmoOnlineServer c1ef321 on 127.0.0.1:1031, Smoo-Plus-Server 0.5-pre on 1027, both built in a
+  session scratchpad (gone after a reboot; rebuild with `DOTNET_ROLL_FORWARD=Major`).
+- Every app run needs `ODYSSEY_DATA_ROOT` (dev switches too); the owner's `~/.local/share/power-moon-recomp` is never
+  used.
+
 
 **A first boot without a save crashes SR-1.0.0 (the mod, not the recomp).** On a data root with an empty `save_0`,
 client A connected and then took `signal 11 accessing 0` in the mod's `SpeedbootLoad::getStageName()`

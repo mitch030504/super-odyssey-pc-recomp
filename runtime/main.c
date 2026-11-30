@@ -12,7 +12,6 @@
 #include "settings.h"
 #include "hle.h"
 #include "kernel.h"
-#include "nxpkg.h"
 #include "rt.h"
 #include "romfs_build.h"
 #include "ui/setup.h"
@@ -307,7 +306,6 @@ int main(int argc, char **argv) {
     bool launcher_prepare = false;   // --prepare [--game <folder>]: RecompLauncher's setup step (setup.mm setup_prepare_cli)
     const char *launcher_game = NULL;
     static char arg_root[1024];
-    const char *extract_ctl = NULL, *extract_ctl_keys = NULL, *extract_ctl_out = NULL;  // (a developer check, below)
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--play")) {  // straight into the game, without the configuration page
 #ifdef _WIN32
@@ -324,9 +322,6 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--unpack-seed") && i + 1 < argc) unpack_seed = argv[++i];  // (tools/release.sh)
         else if (!strcmp(argv[i], "--prepare-shaders") && i + 1 < argc) prepare = argv[++i];
         else if (!strcmp(argv[i], "--prepare")) launcher_prepare = true;
-        else if (!strcmp(argv[i], "--extract-control-nacp") && i + 3 < argc) {  // (a developer check on a real package)
-            extract_ctl = argv[++i], extract_ctl_keys = argv[++i], extract_ctl_out = argv[++i];
-        }
         else if (!strcmp(argv[i], "--game") && i + 1 < argc) launcher_game = argv[++i];
         else if (!strncmp(argv[i], "--game=", 7)) launcher_game = argv[i] + 7;
         else if (!strcmp(argv[i], "--data-root") && i + 1 < argc) {  // (the game's own, for its shader preparation)
@@ -338,28 +333,6 @@ int main(int argc, char **argv) {
         }
         else if (argv[i][0] != '-' && !realpath(argv[i], arg_root)) root = argv[i];  // (relative to where we started)
         else if (argv[i][0] != '-') root = arg_root;
-    }
-    // --extract-control-nacp <package> <keys> <out>: a developer check on a real NSP / XCI (the setup runs the same
-    // extraction), not a game start; it prints to the terminal (no log is open yet). Before rt_paths_init: the paths are the ones typed, not relative to a data root.
-    if (extract_ctl) {
-        char why[512] = "";
-        NxPkg *p = nxpkg_open_update(extract_ctl, extract_ctl_keys, why, sizeof why);
-        if (!p) p = nxpkg_open(extract_ctl, extract_ctl_keys, why, sizeof why);
-        if (!p) { fprintf(stderr, "control.nacp: %s\n", why); return 1; }
-        bool ok = nxpkg_extract_control_nacp(p, extract_ctl_out, why, sizeof why);
-        nxpkg_close(p);
-        if (!ok) { fprintf(stderr, "control.nacp: %s\n", why); return 1; }
-        uint8_t nacp[0x4000];
-        char version[17];
-        const char *v = NULL;
-        FILE *f = fopen(extract_ctl_out, "rb");
-        if (f) {
-            if (fread(nacp, 1, sizeof nacp, f) == sizeof nacp) v = nacp_display_version(nacp, sizeof nacp, version);
-            fclose(f);
-        }
-        if (!v) { fprintf(stderr, "control.nacp: %s has no display version\n", extract_ctl_out); return 1; }
-        printf("control.nacp: display version %s\n", v);
-        return 0;
     }
     rt_paths_init();  // the data root becomes the working directory (runtime/paths.h)
     if (launcher_prepare) {  // (no window, nothing else of the game: the game files and the game code, then exit)

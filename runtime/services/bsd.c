@@ -47,7 +47,6 @@
 
 #include "../hle.h"
 #include "../ipc.h"
-#include "bsd.h"
 
 // ------------------------------------------------------------------ host sockets
 // The platform-specific calls sit behind the bsd_host_* wrappers at the top of the file (Winsock2's socket type is
@@ -388,38 +387,6 @@ static bool sock_nonblock(BsdSock *s) {
     bool v = s->nonblock;
     lock_drop();
     return v;
-}
-
-// ------------------------------------------------------------------ another service's use of a socket
-// runtime/services/ssl.c drives TLS on the guest's own connected socket (docs/NEXTENDO.md, B2). It needs the host socket
-// while the guest keeps its descriptor, so this lends it with a busy reference (sock_take): the BsdSock and its host
-// socket stay alive until bsd_host_socket_put, even if the guest closes its fd in between (cmd_close then only shuts the
-// host side down). One holder per guest fd: the ssl service has one connection per descriptor.
-static BsdSock *bsd_host_taken[BSD_MAX_FDS];
-
-bool bsd_host_socket_take(int guest_fd, intptr_t *host, bool *nonblock) {
-    if (guest_fd < 0 || guest_fd >= BSD_MAX_FDS) return false;
-    BsdSock *s = sock_take(guest_fd);
-    if (!s) return false;
-    lock_take();
-    bool ok = s->host != BSD_NO_SOCKET && !bsd_host_taken[guest_fd];  // (one holder per fd; a reboot drops the host)
-    if (ok) {
-        bsd_host_taken[guest_fd] = s;
-        if (host) *host = (intptr_t)s->host;
-        if (nonblock) *nonblock = s->nonblock;
-    }
-    lock_drop();
-    if (!ok) sock_put(s);
-    return ok;
-}
-
-void bsd_host_socket_put(int guest_fd) {
-    if (guest_fd < 0 || guest_fd >= BSD_MAX_FDS) return;
-    lock_take();
-    BsdSock *s = bsd_host_taken[guest_fd];
-    bsd_host_taken[guest_fd] = NULL;
-    lock_drop();
-    if (s) sock_put(s);
 }
 
 // ------------------------------------------------------------------ the waits

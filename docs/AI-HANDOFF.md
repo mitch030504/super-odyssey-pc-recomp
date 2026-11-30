@@ -9,7 +9,8 @@ Last updated 2026-11-15, on branch `linux-deck` at commit 6734b81 plus the dev-l
 > **Note (2026-11-30): the current owner has no Steam Deck.** The Deck numbers, the Deck loop (`tools/deck_dev.sh`) and
 > "the owner's Deck / saves" below are the project's history from before; don't plan work that needs a Deck or ask the
 > owner to run one. This PC is Linux (CachyOS, Radeon RX 9070 XT); test copies live in `~/sopr-test-*`. The current
-> track (branch `smoo-plus`): [NEXTENDO.md](NEXTENDO.md), "Progress".
+> track (branch `smoo-plus`): SMOO-Plus SR-1.0.0, [SMOO-PLUS-PORT.md](SMOO-PLUS-PORT.md), "SR-1.0.0". The Nextendo
+> Network client was dropped and its code removed (owner, 2026-11-30).
 
 ---
 
@@ -70,9 +71,9 @@ standing rule for every change.
 - The official SMOO-Plus 0.6.0-pre mod binary is lifted and run as a fourth guest module, on game 1.0.0 and Linux.
   Two recomp clients on a local Smoo-Plus server see each other. Design, status, how to run a test client, and
   what is left: [SMOO-PLUS-PORT.md](SMOO-PLUS-PORT.md).
-- **Next (approved 2026-11-30, not started): [NEXTENDO.md](NEXTENDO.md).** Make the recomp a Nextendo Network client
-  (the game's own online, Luigi's Balloon World, on game 1.4.1, which Nextendo's signed catalog accepts), and switch
-  SMOO-Plus to its official SR-1.0.0 release. The owner registers the Nextendo account and app; Claude never does.
+- **Now (owner, 2026-11-30): SMOO only, on SR-1.0.0** (two SR clients play together on a local server; one smoo.it
+  session OK). Next: the first-boot crash, checkpoint / regional-coin sync, play-testing, release readiness. The
+  Nextendo Network client was dropped and its code removed.
 
 ### Steam Deck numbers
 - Scripted Bonneton walk (bench below), defaults: **56-60 FPS** (was 42-46 before the fixes).

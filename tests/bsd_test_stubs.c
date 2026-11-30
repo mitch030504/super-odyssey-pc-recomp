@@ -5,32 +5,6 @@
 #include <time.h>
 
 #include "../runtime/hle.h"
-#include "../runtime/net/dns_redirect.h"
-#include "../runtime/settings.h"
-
-// sfdnsres.c asks the shared Nextendo setting (runtime/settings.c), which these tests do not link. The BSD test leaves
-// it off; tests/dns_redirect_test.c drives both paths through g_test_nextendo.
-bool g_test_nextendo;
-bool settings_nextendo(void) { return g_test_nextendo; }
-
-#ifndef DNS_REDIRECT_REAL
-// test-bsd links sfdnsres.c but not runtime/net/dns_redirect.c (which only the DNS test's source list has). Nextendo is
-// off in that test, so these are never called; they exist to satisfy the link. The DNS test builds with
-// -DDNS_REDIRECT_REAL and links the real module instead.
-const char *dns_redirect_rewrite(const char *name, char *buf, size_t cap) {
-    (void)buf, (void)cap;
-    return name;
-}
-const char *dns_redirect_target(const char *name) {
-    (void)name;
-    return NULL;
-}
-void dns_redirect_note(uint32_t ipv4_net_order, const char *game_name) { (void)ipv4_net_order, (void)game_name; }
-bool dns_redirect_sni(uint32_t ipv4_net_order, char *out, size_t cap) {
-    (void)ipv4_net_order, (void)out, (void)cap;
-    return false;
-}
-#endif
 
 // (the core gate and the reboot hook call are kernel.c's own: no guest thread runs here, so the gate does nothing and
 // the test calls bsd_reboot_stop, the hook's body, directly)
