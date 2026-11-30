@@ -16,3 +16,12 @@ Feasibility done; owner approved docs/NEXTENDO.md (Nextendo client on 1.4.1 + SM
 ## 2026-11-30 18:03 CET — Claude (Opus 5.5), aisw profile 4 setup
 Set up aisw Claude profile 4 (~/.aisw/profiles/claude/4) to share plugins and skills with the other profiles. No project files changed.
 ---
+
+## 2026-11-30 20:46 CET — claude (Opus 5.5, orchestrating opencode) #feature #test #bugfix #docs
+**Task:** continue NEXTENDO phase 2 + SMOO-Plus A6 + one smoo.it live session (owner OK'd).
+**Outcome:** 7 local commits (f2953d7..52641f0): B1 DNS, B2 ssl, B3 part 1 (https + signed catalog), B4 id_token,
+control.nacp import (update = 1.3.0). Two SR clients see each other; smoo.it live 3 min OK. SR-1.0.0 crashes on a
+first boot without a save (mod bug). B0b blocked on scripted input on 1.4.1; owner played it by hand. W-H running.
+**Files:** sessions/2026-11-30/204421-claude-nextendo-phase2.md
+**Next:** review/merge W-H; wire nextendo_startup + B6 menu; read the owner's B0b trace log.
+---

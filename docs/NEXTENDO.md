@@ -1,6 +1,6 @@
-# Nextendo Network client + SMOO-Plus SR-1.0.0 (plan approved 2026-11-30; phase 1 in progress)
+# Nextendo Network client + SMOO-Plus SR-1.0.0 (plan approved 2026-11-30; phase 2 in progress)
 
-Status: **phase 1 started 2026-11-30** (second session). See "Progress" right below; the plan text after it is the
+Status: **phase 1 done, phase 2 in progress** (third session, 2026-11-30). See "Progress" right below; the plan text after it is the
 approved plan, unchanged except where Progress says otherwise. Sources:
 - Nextendo integration guide: https://wiki.nextendo.network/integration (its text is in the wiki's
   `assets/js/pages/integration-guide.js`; the developer reference is `developers-docs.js`).
@@ -11,6 +11,54 @@ approved plan, unchanged except where Progress says otherwise. Sources:
 - Precedent: github.com/Vnnc1/MK8-online, docs/en/log/nextendo.md (a static recomp's Nextendo client; stopped at TLS trust).
 - SMOO-Plus: github.com/SMOO-Plus/SMOO-Plus (release SR-1.0.0, branch speedrun-clean); servers
   github.com/KleinTimmi/Smoo-Plus-Server (master = speedrun packet set) and github.com/Sanae6/SmoOnlineServer.
+
+## Progress (2026-11-30, third session; the second session's notes follow)
+
+**Owner decisions:** worker model `opencode-go/deepseek-v4.1-flash#max`; one short live session on a public smoo.it
+server (done, below; ask again before any other).
+
+**Done (local commits on `smoo-plus`)**
+- f2953d7 docs left over from the second session.
+- 9be747f **B1** DNS redirection (`runtime/net/dns_redirect.c`, `sfdnsres.c`): the four Nintendo namespaces at any depth
+  to `ODYSSEY_NEXTENDO_HOST` (default `nex.nextendo.network`), `nncs2-*` and the two NAT hosts to
+  `ODYSSEY_NEXTENDO_NAT_HOST`, the BAAS rewrite, the game's own name in the answer, a 64-entry per-address SNI map. The
+  shared setting `nextendo` / `ODYSSEY_NEXTENDO` (only with `online`). `make test-dns-redirect`.
+- 7e09751 **B2** the `ssl` service runs `tls.c` on the game's own socket (`bsd_host_socket_take/put`) with the pinned
+  roots: SNI, ALPN, verification always on, results mapped to the ssl module's codes; off = generic or trace stub.
+  `make test-ssl-service` (a real local TLS server). Known limit: on a guest socket in blocking mode the host socket
+  blocks too, so a handshake/read waits inside mbedTLS (a reboot can't end that wait; non-blocking sockets are fine).
+- fdd4bd5 **B4** `acc` id_token: RS256 JWT with the reference's claims (`runtime/net/idtoken.c`), per-install key and
+  ids in `<data root>/nextendo/`, `IAsyncContext`, `LoadIdTokenCache`, a provider hook (`acc_set_token_provider`).
+  `tv` = `extracted/control.nacp` 0x3060, never guessed. `make test-acc-idtoken`.
+- 52641f0 the import keeps `extracted/control.nacp` (the update's Control NCA, else the base's; `make test-nacp`).
+  `--extract-control-nacp <package> <keys> <out>` checks a real file (run it with `ODYSSEY_DATA_ROOT` set: its messages
+  go to that root's log). Real packages: update 1.3.0, base 1.0.0. Older installs need a re-import (or that switch) to
+  get the file; `~/sopr-test-141/extracted/control.nacp` was placed by hand (1.3.0).
+- 0e9405f **B3 part 1** `runtime/net/https.c` (curl with a config on stdin / WinHTTP; WinHTTP not compiled here) and the
+  signed catalog (`runtime/net/nextendo_catalog.c`, Monocypher 4.0.2 vendored, tarball SHA-512 checked by Claude too);
+  the real catalog (revision 28) in `tests/data/` accepts SMO 1.4.1 only. `make test-nextendo-catalog`.
+- 17790f1 docs: SR-1.0.0 crashes on a first boot without a save (`docs/SMOO-PLUS-PORT.md`, "SR-1.0.0").
+- **A6 passed on the local server:** two SR-1.0.0 clients (`~/sopr-test-sr-a`, `-b`, each with a copy of a 1.0.0 save)
+  on Sanae6's server 127.0.0.1:1031 at the same time: both connected, each shows the other's puppet with its name tag,
+  the mod's debug menu (ZR + Up; ZL + Right = the other player's page: online, same stage, live animation), no crash.
+  Not tested: checkpoint / regional-coin sync (needs a scripted route to a flag or coin).
+- **smoo.it live session (owner-approved, once):** client A as "RecompTest" on `schwegelbin.smoo.it:1027`
+  (79.76.110.71, 0 players, PersistShines off) for 3 minutes: "Socket Connected", 1/8 players, no socket errors, clean
+  disconnect. The client's local server setting (`save/sdcard/SMOO-Plus/settings.byml`) was restored afterwards.
+
+**Running / next**
+1. W-H (`~/sopr-wk/briefs/wh-account.md`, clone `~/sopr-wk/wh-account`): the account client `runtime/net/nextendo.c`
+   (PKCE + loopback, refresh rotation, nx2 token, heartbeat, online-status, secret store) registering itself as acc's
+   token provider. Review, merge, test.
+2. Wire `nextendo_startup()` into the app start (when `settings_nextendo()`), then B6 (menu: sign in / out, name,
+   refusal reason).
+3. B0b trace: scripted input (`ODYSSEY_INPUT`) does not reach the 1.4.1 build's "Update Notifications" pages (no
+   `[input] id` line ever; on 1.0.0 it works) - a test-tool gap to look into. The owner played the trace run by hand
+   instead (`~/sopr-test-141/runs/b0b/`, Nextendo on with `ODYSSEY_NEXTENDO_HOST=localhost`, so the game's names
+   resolve to 127.0.0.1 and nothing reaches any server). Luigi (`TimeBalloonNpc`) in `CapWorldHomeStage`: (2050,
+   -1050, 18150) in scenario slots 2-3, (6194, 7550, -5194) in slot 4 (stage map, read with a scratch
+   romfs/Yaz0/SARC/BYML reader). `ODYSSEY_DUMP_PAD=1` crashes on 1.4.1 (1.0.0 offsets): don't use it there.
+4. Owner: Nextendo account + app client ID, and the real 1.4.1 update dump (the current one is 1.3.0).
 
 ## Progress (2026-11-30, second session)
 
@@ -42,7 +90,7 @@ approved plan, unchanged except where Progress says otherwise. Sources:
   keyboards and connects to the local vanilla server ("Client SrA ... connected"). Not yet: two clients together, the
   ImGui menu, checkpoint / regional-coin sync, a smoo.it server (needs the owner's OK: real public servers).
 
-**Next (in order)**
+**Next (in order)** (superseded by the third session's list above)
 1. ~~Owner: pick the worker model.~~ Done (third session, 19:40): `opencode-go/deepseek-v4.1-flash#max`.
 2. Relaunch the two ready briefs in their clones: `~/sopr-wk/briefs/we-dns.md` (B1 DNS redirection, `~/sopr-wk/we-dns`)
    and `~/sopr-wk/briefs/wf-ssl.md` (the real `ssl` service on `tls.c`, `~/sopr-wk/wf-ssl`); both also add the
