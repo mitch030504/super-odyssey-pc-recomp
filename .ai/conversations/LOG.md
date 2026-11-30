@@ -25,3 +25,10 @@ first boot without a save (mod bug). B0b blocked on scripted input on 1.4.1; own
 **Files:** sessions/2026-11-30/204421-claude-nextendo-phase2.md
 **Next:** review/merge W-H; wire nextendo_startup + B6 menu; read the owner's B0b trace log.
 ---
+## 2026-11-30 21:35 CET — claude (Claude Opus 5.5) — Nextendo removed; SMOO SR-1.0.0 fixes and tests
+Owner dropped Nextendo ("Remove it"): 491d1be reverts B1-B4 + TLS/https/catalog/nacp. SR first-boot crash fixed
+(626bec2, gen.py module-relative wrapper + smoo_fixes.c); checkpoint sync verified (1c63196, tools/smoo/sync_test.sh);
+six-kingdom tour OK (be74558); 1.4.1 input gap was zsh `:A`. W-L (gamebuild of the mod's library) running via MCP.
+**Files:** sessions/2026-11-30/213119-claude-nextendo-removed-smoo-sr.md, decisions/2026-11-30-nextendo-dropped.md
+**Next:** review/merge W-L, real player-build test; regional coins; Windows/macOS code mods.
+---

@@ -1,4 +1,8 @@
 # Decision: make the recomp a Nextendo Network client (game 1.4.1)
+
+> **Superseded 2026-11-30 (~21:00):** the owner dropped Nextendo support and the code was removed (491d1be). See
+> `2026-11-30-nextendo-dropped.md`.
+
 Date: 2026-11-30
 Agent: claude
 Status: accepted (owner)

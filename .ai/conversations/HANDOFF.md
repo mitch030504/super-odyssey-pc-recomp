@@ -1,17 +1,25 @@
 # Agent Handoff
-Last updated: 2026-11-30 20:46 CET by claude (Claude Opus 5.5, Claude Code, orchestrating opencode)
+Last updated: 2026-11-30 21:35 CET by claude (Claude Opus 5.5, Claude Code, orchestrating opencode via the MCP)
 
 ## Active Work
-- **Nextendo client + SMOO-Plus SR-1.0.0, phase 2 in progress** (branch `smoo-plus`, local commits only).
-  - Last session: [sessions/2026-11-30/204421-claude-nextendo-phase2.md](sessions/2026-11-30/204421-claude-nextendo-phase2.md)
-  - Status and ordered next steps: `docs/NEXTENDO.md` → "Progress (third session)" → "Running / next".
-  - **Still running at handoff:** worker W-H (account client, brief `~/sopr-wk/briefs/wh-account.md`, clone
-    `~/sopr-wk/wh-account`, log `~/sopr-wk/wh-account.log`): review every hunk, merge onto HEAD, test, commit.
-  - **Owner was playing the B0b trace by hand** (1.4.1 test copy, tracing on; log copied to
-    `~/sopr-test-141/runs/b0b/interactive.log` when the game exits, else read `~/sopr-test-141/SuperOdysseyRecomp.log`):
-    pull the services, `[dns]` names and `[ssl]` lines around talking to Luigi / choosing online.
+- **SMOO-Plus SR-1.0.0 only** (branch `smoo-plus`, local commits only). The owner dropped Nextendo at ~21:00 and chose
+  "Remove it": 491d1be reverts the six Nextendo commits; docs/NEXTENDO.md is gone (its SMOO notes are in
+  docs/SMOO-PLUS-PORT.md "SR-1.0.0").
+  - Last session: [sessions/2026-11-30/213119-claude-nextendo-removed-smoo-sr.md](sessions/2026-11-30/213119-claude-nextendo-removed-smoo-sr.md)
+  - Owner's SMOO order: first-boot crash (done), checkpoint / coin sync (checkpoint done, coins not verified),
+    play-test polish (six-kingdom tour done), release readiness (W-L running).
+  - **Running at handoff: W-L** (opencode MCP run `mx3pprqp-84e156`, clone `~/sopr-wk/wl-gamebuild`, brief
+    `~/sopr-wk/briefs/wl-gamebuild.md`): the player's gamebuild (runtime/gamebuild.c) makes the code mod's library like
+    `make codemod`. Review every hunk (the brief lists the old draft's gaps), merge, then run the real build on a test
+    data root with SR on, then boot it.
+  - The checkout has an untracked `extracted -> ~/sopr-test-100/extracted` symlink (needed by `make codemod`/gen);
+    it is NOT git-ignored: never `git add -A` in the checkout while it is there (or delete it).
 
 ## Recent Completions
+- [2026-11-30 claude] be74558 SR kingdom tour (6 kingdoms, connected, no crash); 1.4.1 input gap = zsh `:A` #test
+- [2026-11-30 claude] 1c63196 checkpoint sync verified (`tools/smoo/sync_test.sh`, `tools/smoo/modlog.py`) #test
+- [2026-11-30 claude] 626bec2 SR first boot without a save fixed (gen.py rel wrapper + runtime/hle/smoo_fixes.c) #bugfix
+- [2026-11-30 claude] 491d1be Nextendo client removed (owner) #refactor
 - [2026-11-30 claude/opencode W-J] 52641f0 import keeps `control.nacp` (+ `--extract-control-nacp`); update = 1.3.0 #feature
 - [2026-11-30 claude/opencode W-G] 0e9405f HTTPS layer (curl config on stdin / WinHTTP) + Ed25519-signed catalog #feature
 - [2026-11-30 claude/opencode W-I] fdd4bd5 `acc` RS256 id_token with nnex, per-install key, provider hook #feature
@@ -27,13 +35,15 @@ Last updated: 2026-11-30 20:46 CET by claude (Claude Opus 5.5, Claude Code, orch
 - [2026-11-30 claude] SMOO-Plus 0.6.0-pre port, two clients, menu, make codemod (625047c..c8082b4) #feature
 
 ## Pending Decisions
-- smoo.it: the one approved live session is used up; ask the owner again before any other.
-- Owner actions: Nextendo account + public app client ID; a real 1.4.1 update dump (the owner's is 1.3.0).
+- smoo.it: ask the owner before any live session.
+- Release scope (owner): Windows / macOS code mods need alias mappings (Linux only today); cross-play with
+  Ryujinx / Switch is the owner's test.
 
 ## Key Context
 - Read `docs/AI-HANDOFF.md` first (rules: no push/publish, never the owner's install/saves). **Owner has no Steam Deck.**
-- **Claude orchestrates opencode** (`opencode run -m 'opencode-go/deepseek-v4.1-flash#max' --auto -f <brief> "<task>"`,
-  run in the clone): briefs in `~/sopr-wk/briefs/`, one remote-less clone per worker (`git clone <checkout>` then
+- **Claude orchestrates opencode through the opencode MCP** (owner, 2026-11-30: not `opencode run` in Bash):
+  `mcp__opencode__delegate_task` with `cwd` = the clone, model `opencode-go/deepseek-v4.1-flash#max`, then a Monitor
+  on the run's `events` command / `wait_any`, `get_run`. Briefs in `~/sopr-wk/briefs/`, one remote-less clone per worker (`git clone <checkout>` then
   `git remote remove origin`); Claude reviews every hunk, `git add -A; git diff --cached --binary <base>` →
   `git apply -3 --index` in the checkout, keeps the Makefile CRLF, re-runs tests, commits locally. Never merge the
   workers' `.ai/`. Review catches so far: weak test fakes in ssl.c, Control NCA title match.
@@ -42,10 +52,16 @@ Last updated: 2026-11-30 20:46 CET by claude (Claude Opus 5.5, Claude Code, orch
   is `~/.local/share/power-moon-recomp` - never touch it.
 - Test copies: `~/sopr-test-141` (game update really 1.3.0; app `B=~/sopr-test-141/build DEPS=~/sopr-test-141/deps
   SHADERC=-lshaderc_shared`; 100% save master `save-complete/`, run copies in `runs/<name>/save` via `ODYSSEY_SAVE_DIR`;
-  `extracted/control.nacp` placed), `~/sopr-test-sr-a`/`-b` (SR-1.0.0 on 1.0.0, each with a save and a warm shader
+  `~/sopr-test-sr-a`/`-b` (SR-1.0.0 on 1.0.0, each with a save and a warm shader
   cache; run from the checkout with `ODYSSEY_GAME_LIB=$PWD/build/sr/odyssey_game.so`; the app works in the data root,
   so screenshots land in `<root>/build/frames`), `~/sopr-test-100`/`-100b` (0.6.0-pre).
-- Scripted input (`ODYSSEY_INPUT`) does not reach the 1.4.1 build's Update Notifications screen (works on 1.0.0);
-  `ODYSSEY_DUMP_PAD=1` crashes on 1.4.1. Luigi positions: `docs/NEXTENDO.md`.
+- Scripted input: build `ODYSSEY_INPUT` outside zsh or with braces (`$f:A` is zsh's absolute-path modifier: the
+  earlier "doesn't reach the 1.4.1 notifications" gap was that). Mario can be placed with
+  `ODYSSEY_TEST_PLACE=<frame>:<x>:<y>:<z>[;...]`; stage-map positions via the scratch reader `stagefind.py` (copy in
+  this session's scratchpad `tools/`, from session 468ca955's). `~/sopr-test-sr-fresh` = a save-less SR data root.
+- SR build: `make -j28 GEN=generated-sr B=build/sr DEPS=$HOME/sopr-test-141/deps SHADERC=-lshaderc_shared
+  build/sr/SuperOdysseyRecomp`, then `codemod-libs CODEMOD=$PWD/.refs/smoo-sr/x-Emulator/SMOO-Plus-Speedrun-Emulator/
+  SMOO-Plus-Speedrun/exefs/subsdk4 SITES=data/mods/smoo-plus/SR-1.0.0.json` (same GEN/B); only subsdk4 changed this
+  session (`tools/venv/bin/python tools/gen.py subsdk4 <subsdk4> 0x7003800000 generated-sr/subsdk4 --simd c --br-all`).
 - Local servers: Sanae6 SmoOnlineServer on 127.0.0.1:1031 (scratchpad of session 6d35ab01; gone after a reboot),
   0.5-pre on 1027. `/tmp` is a shared 24 GB tmpfs.

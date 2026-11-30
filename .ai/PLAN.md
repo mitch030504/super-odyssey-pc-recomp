@@ -1,40 +1,33 @@
 # Current Plan
 
 ## Active Work
-**Nextendo Network client + SMOO-Plus SR-1.0.0** (branch `smoo-plus`): phase 1 done; phase 2 in progress (2026-11-30).
-- Plan + Progress + Next: `docs/NEXTENDO.md`. Background: `docs/SMOO-PLUS-PORT.md`.
-- Owner decisions 2026-11-30: SMOO co-op on the smoo.it servers; Claude orchestrates opencode workers; no Steam Deck.
+**SMOO-Plus SR-1.0.0 only** (branch `smoo-plus`, local commits). Owner 2026-11-30 ~21:00: Nextendo dropped and its code
+removed (491d1be); SMOO priorities, in order: first-boot crash, checkpoint / regional-coin sync, play-test polish,
+release readiness.
+- Status + test setup: `docs/SMOO-PLUS-PORT.md` → "SR-1.0.0". Background: same file, design + 0.6.0-pre status.
+- Owner decisions: SMOO co-op on smoo.it servers (ask before any live session); Claude orchestrates opencode workers
+  **through the opencode MCP** (delegate_task with cwd = a remote-less clone in `~/sopr-wk/<task>`); no Steam Deck.
 
 ## Task Status
 | Task | Status | Agent | Date |
 |------|--------|-------|------|
 | SMOO-Plus 0.6.0-pre port, two clients, menu, `make codemod` | done | claude | 2026-11-30 |
-| A1 SR-1.0.0 release + source, LibHakkun 6c232a22 diff | done | claude | 2026-11-30 |
-| A2 SR-1.0.0 manifest (99470b1) | done | claude + W-A | 2026-11-30 |
-| A3 known mod (69ba54d), A4 modded library + backup-call fix (39cf764) | done | claude | 2026-11-30 |
-| A5 servers: smoo.it public list + picker (3e0602d); local Sanae6 server for tests | done | claude + W-D | 2026-11-30 |
-| A6 bring-up: one SR client connects locally | done | claude | 2026-11-30 |
-| A6 two SR clients + mod menu (local server), smoo.it live once | done | claude | 2026-11-30 |
-| A6 checkpoint / regional-coin sync | pending (needs a scripted route) | — | — |
-| B-prep 1.4.1 test copy (`~/sopr-test-141`, really 1.3.0) + 100% save | done | claude | 2026-11-30 |
-| B0a static trace (no local id_token check; NEX DataStore/Ranking over wss) | done | claude | 2026-11-30 |
-| B0b IPC/ssl trace switches (5a9177e); boot trace | done | claude + W-B | 2026-11-30 |
-| B0b trace run to Balloon World / rankings | owner playing it by hand (scripted input fails on 1.4.1) | owner + claude | 2026-11-30 |
-| B1 DNS redirection (9be747f) | done | claude + W-E | 2026-11-30 |
-| B2 TLS layer (1e96f3e) | done | claude + W-C | 2026-11-30 |
-| B2 ssl service on tls.c (7e09751) | done | claude + W-F | 2026-11-30 |
-| B3 part 1 https + signed catalog (0e9405f) | done | claude + W-G | 2026-11-30 |
-| B3 part 2 account client `nextendo.c` (W-H) | running at handoff | W-H | 2026-11-30 |
-| B4 acc id_token (fdd4bd5) + import keeps control.nacp (52641f0) | done | claude + W-I/W-J | 2026-11-30 |
-| Wire nextendo_startup(); B5 nifm/friends; B6 menu | pending | — | — |
-| Live Balloon World test with the owner's account | blocked | — | — |
+| SR-1.0.0 manifest, known mod, backup-call fix, smoo.it picker | done | claude + workers | 2026-11-30 |
+| Two SR clients on a local server; one smoo.it session | done | claude | 2026-11-30 |
+| Nextendo client (B1-B4) | **removed** (owner) 491d1be | claude | 2026-11-30 |
+| SR first boot without a save (mod's NULL read) | done 626bec2 (gen.py wrapper + smoo_fixes.c) | claude | 2026-11-30 |
+| Checkpoint sync between two SR clients | done 1c63196 (`tools/smoo/sync_test.sh`) | claude | 2026-11-30 |
+| Regional-coin sync | not verified (no coin collected at map positions) | — | — |
+| Play-test: six-kingdom tour, SR connected | done be74558 (no crash) | claude | 2026-11-30 |
+| Release: player's gamebuild makes the mod's library (W-L) | running at handoff | W-L (opencode MCP) | 2026-11-30 |
+| Release: Windows / macOS code mods (alias mappings) | pending | — | — |
+| Cross-play with Ryujinx / Switch on one server | pending (owner) | — | — |
 
 ## Blockers
-- Nextendo accepts only "1.4.1"; the owner's update is 1.3.0 → owner's 1.4.1 dump. Owner's Nextendo app client ID.
-- Scripted input doesn't reach the 1.4.1 Update Notifications screen (test-tool gap).
+- None for SMOO on Linux. Live smoo.it sessions need the owner's OK each time.
 
 ## Key Decisions
+- Nextendo dropped, code removed → `decisions/2026-11-30-nextendo-dropped.md` (supersedes `2026-11-30-nextendo-client.md`)
 - SMOO co-op on smoo.it servers → `decisions/2026-11-30-smoo-it-servers.md`
 - SMOO-Plus → SR-1.0.0 (0.6.0-pre stays) → `decisions/2026-11-30-smoo-plus-sr-1.0.0.md`
-- Nextendo client for the updated game, own implementation → `decisions/2026-11-30-nextendo-client.md`
 - SMOO-Plus port approach → `decisions/2026-11-29-smoo-plus-port.md`

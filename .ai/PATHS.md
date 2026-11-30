@@ -4,22 +4,23 @@
 - `runtime/` — the native runtime: `main.c` (boot), `kernel.c` (SVCs, threads, memory), `loader.c` (NSO loading,
   relocation, symbol resolution), `dispatch.c` (guest calls, HLE slots, trampolines), `settings.c/.h`, `gamelib.c`,
   `gamebuild.c` (game code built on the player's PC), `mods.c` (romfs/exefs mods), `paths.c`, `updater.c` (HTTPS per platform)
-- `runtime/services/` — IPC services: `acc.c/.h` (account; Nextendo id_token), `am.c`, `bsd.c/.h` (sockets;
-  `bsd_host_socket_take/put`), `sfdnsres.c` (DNS + Nextendo redirect), `ssl.c` (trace stub / real TLS), `fs.c`, `time.c`, ...
-- `runtime/net/` — Nextendo client: `tls.c` (mbedTLS client), `nextendo_trust.c` (pinned roots, `data/nextendo/`),
-  `dns_redirect.c`, `https.c` (curl / WinHTTP), `nextendo_catalog.c` (Ed25519 catalog), `idtoken.c` (RS256 JWT);
-  `nextendo.c` + `secret_store.c` come with worker W-H
-- `runtime/nxpkg.c` — NSP/XCI import (ExeFS, RomFS, `control.nacp`); `--extract-control-nacp` dev switch in `main.c`
-- `runtime/hle/` — HLE overrides: `nifm.c`, `swkbd.c`, `input.c`, `nvn_boot.c`, `odyssey_*.c` (game hooks)
+- `runtime/services/` — IPC services: `acc.c` (account), `am.c`, `bsd.c` (sockets), `sfdnsres.c` (DNS), `ssl.c`
+  (generic / `ODYSSEY_SSL_TRACE` stub), `fs.c`, `time.c`, ... (the Nextendo client was removed 2026-11-30, 491d1be)
+- `runtime/nxpkg.c` — NSP/XCI import (ExeFS, RomFS)
+- `runtime/hle/` — HLE overrides: `nifm.c`, `swkbd.c`, `input.c`, `nvn_boot.c`, `odyssey_*.c` (game hooks;
+  `odyssey_120.c` has `ODYSSEY_TEST_PLACE`, `odyssey_warp.c` `ODYSSEY_WARP`), `smoo_fixes.c` (fixes for bugs in a known
+  code mod's own code, wrapped by gen.py: SR-1.0.0's first-boot NULL)
 - `runtime/nvn/` — NVN emulation (`cmdbuf.c`, `objects.c`), `vulkan/` backend (`exec.c`, `device.c`), `maxwell/` shader translator
 - `runtime/ui/` — ImGui menus (`menu.mm`, `option_rows.mm`, `osk.mm`, `setup.mm`), translations `lang/`
 - Code mods: `runtime/codemod.c/.h` (known-mod table, ids), `codemod_sites.c` (live sites), `rtld.c` (LibHakkun's OS edges),
   `codemod_modules.c`, `gamelib_codemod.h`
 - `runtime/platform/` — `linux.c`, `windows.c`, `macos.c` (incl. shared/alias mappings on Linux)
 - `tools/` — `gen.py`, `lifter.py`, `analyze.py`, `nso.py` (the recompiler), `mod_sites.py` (code-mod manifests),
-  `codemod_base.py`, `codemod_hash.py`, `codemod_hash_manifest.py`, `gamelib_entry.c`, `deck_dev.sh`, `release.sh`
-- `data/mods/smoo-plus/0.6.0-pre.json` — SMOO-Plus 0.6.0-pre live-site manifest
-- `third_party/` — imgui, `mbedtls/` (3.6.8), `monocypher/` (4.0.2, Ed25519) and other vendored libraries
+  `codemod_base.py`, `codemod_hash.py`, `codemod_hash_manifest.py`, `gamelib_entry.c`, `deck_dev.sh`, `release.sh`;
+  `odyssey_patches.py` (per-build patches, HLE and wrappers; `ORIGINAL_WRAPPERS_REL_BY_BUILD` for a code mod's module)
+- `tools/smoo/` — `sync_test.sh` (two SR clients, checkpoint sync), `modlog.py` (the mod's own log, port 3080)
+- `data/mods/smoo-plus/0.6.0-pre.json`, `SR-1.0.0.json` — SMOO-Plus live-site manifests
+- `third_party/` — imgui and other vendored libraries
 
 ## Configuration
 - `Makefile` — build (CRLF!), `GEN=`/`B=`/`DEPS=` variables, test targets, `codemod`/`codemod-libs`
@@ -28,16 +29,13 @@
 
 ## Tests
 - `tests/` — C unit tests: `bsd_test.c`, `codemod_*_test.c`, `settings_player_name_test.c`, `switch2_rumble_test.c`,
-  Nextendo: `tls_test.c`, `ssl_trace_test.c` (+ `ssl_trace_stubs.c`), `ssl_service_test.c`, `dns_redirect_test.c`,
-  `nextendo_catalog_test.c` (+ `data/nextendo-game-catalog.json`), `acc_idtoken_test.c`, `nacp_test.c`, `smooit_test.c`;
-  make targets `test-<name>`; Python tests in `tools/test_*.py`
+  `ssl_trace_test.c`, `smooit_test.c`; make targets `test-<name>`; Python tests in `tools/test_*.py`
 - `.refs/check_vanilla.sh` (git-ignored) — vanilla generated code byte-identity check
 
 ## Reference Documents (current)
 ### Brief / Plans
 - `docs/AI-HANDOFF.md` — authoritative brief for AI agents (goals, state, loop, rules)
-- `docs/NEXTENDO.md` — approved plan + Progress (phase 2 in progress): Nextendo client + SMOO-Plus SR-1.0.0
-- `docs/SMOO-PLUS-PORT.md` — SMOO-Plus port design + status
+- `docs/SMOO-PLUS-PORT.md` — SMOO-Plus port design + status; "SR-1.0.0" = the current track (progress, test setup)
 - `docs/PRIORITY-TEST-QUEUE.md`, `docs/POST-029-TEST-PLAN.md` — test queues
 ### Engineering
 - `docs/ENGINEERING-NOTES.md`, `docs/OPTIMIZATIONS.md`, `docs/CPU-BASELINE.md`, `docs/improving-cpu-performance.md`,
@@ -54,7 +52,7 @@
 - `README.md`, `CONTRIBUTING.md`, `LICENSE` (MIT)
 
 ## Feature Specs / Plans
-No spec directory: plans live in `docs/*.md` (e.g. `docs/NEXTENDO.md`) and `docs/AI-HANDOFF.md` §4 priorities.
+No spec directory: plans live in `docs/*.md` (e.g. `docs/SMOO-PLUS-PORT.md`) and `docs/AI-HANDOFF.md` §4 priorities.
 Owner decisions are recorded in those docs and in `.ai/conversations/decisions/`.
 
 ## Local-only (git-ignored) working areas
