@@ -408,13 +408,14 @@ test-smooit: $(SMOOIT_TEST)
 
 # ssl's IPC trace (runtime/services/ssl.c, ODYSSEY_SSL_TRACE): tests/ssl_trace_test.c drives ISslService, ISslContext
 # and ISslConnection directly - the objects, what the commands set, the trace stub's handshake error, and (in a forked
-# child, because the switch is read once) the generic stub's answer with the trace off. No game files, no network.
+# child, because the switch is read once) the generic stub's answer with the trace off. tests/ssl_trace_stubs.c stands
+# in for the Nextendo layer ssl.c calls (off in this test). No game files, no network.
 SSL_TRACE_TEST := $(B)/test_ssl_trace$(if $(filter windows,$(PLATFORM)),.exe)
-$(SSL_TRACE_TEST): tests/ssl_trace_test.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c runtime/ipc.h \
+$(SSL_TRACE_TEST): tests/ssl_trace_test.c tests/ssl_trace_stubs.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c runtime/ipc.h \
 		runtime/kernel.h runtime/hle.h runtime/rt.h runtime/cpu.h runtime/platform.h runtime/nxcrypto.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
-		-o $@ tests/ssl_trace_test.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c -lpthread
+		-o $@ tests/ssl_trace_test.c tests/ssl_trace_stubs.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c -lpthread
 
 .PHONY: test-ssl-trace
 test-ssl-trace: $(SSL_TRACE_TEST)
@@ -433,6 +434,25 @@ $(TLS_TEST): $(TLS_TEST_SRC) runtime/net/tls.h runtime/net/nextendo_trust.h runt
 .PHONY: test-ssl
 test-ssl: $(TLS_TEST)
 	$(TLS_TEST)
+
+# The ssl service in its Nextendo mode (runtime/services/ssl.c, settings_nextendo): tests/ssl_service_test.c drives
+# ISslService, ISslContext and ISslConnection with a real TLS server on 127.0.0.1 and the guest's socket made by bsd.c's
+# own Socket / Connect handlers. ODYSSEY_ONLINE=1 ODYSSEY_NEXTENDO=1 turn it on, and ssl_test_set_trust gives it the
+# test's own CA (data/nextendo is never read). Run from the checkout root. No game files, no outside network.
+SSL_SERVICE_TEST_SRC := tests/ssl_service_test.c runtime/services/ssl.c runtime/services/bsd.c runtime/ipc.c \
+		runtime/nxcrypto.c runtime/settings.c runtime/net/tls.c runtime/net/nextendo_trust.c
+SSL_SERVICE_TEST := $(B)/test_ssl_service$(if $(filter windows,$(PLATFORM)),.exe)
+$(SSL_SERVICE_TEST): $(SSL_SERVICE_TEST_SRC) runtime/services/bsd.h runtime/net/tls.h runtime/net/nextendo_trust.h \
+		runtime/settings.h runtime/ipc.h runtime/hle.h runtime/rt.h runtime/cpu.h runtime/platform.h runtime/paths.h \
+		runtime/nxcrypto.h runtime/input_bind.h $(MBEDTLS_OBJ)
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Itests -Iruntime -Iruntime/nvn \
+		-Ithird_party/mbedtls/include $(DEPINC) $(OSFLAGS) \
+		-o $@ $(SSL_SERVICE_TEST_SRC) $(MBEDTLS_OBJ) $(if $(filter windows,$(PLATFORM)),-lws2_32 -lbcrypt,) -lSDL3 -lm -lpthread
+
+.PHONY: test-ssl-service
+test-ssl-service: $(SSL_SERVICE_TEST)
+	ODYSSEY_ONLINE=1 ODYSSEY_NEXTENDO=1 $(SSL_SERVICE_TEST)
 
 # The account nickname setting (runtime/settings.c settings_player_name; the menu's Mods tab, Player name):
 # tests/settings_player_name_test.c includes settings.c itself (its read-once values started over between checks) -
