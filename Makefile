@@ -321,6 +321,33 @@ $(BSD_TEST): $(BSD_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtim
 test-bsd: $(BSD_TEST)
 	$(BSD_TEST)
 
+# Code mods' live sites (runtime/codemod_sites.c; docs/SMOO-PLUS-PORT.md, section 4): tests/codemod_sites_test.c - the
+# words a mod writes, each checked (registers against Unicorn, an emulator; a CMP's flags against the encoding; the jumps
+# and x30; an entry site's switch between its body and the mod's word, a mid site's original and its nop), and the fatal
+# path. No game files. Linked with the generator's Unicorn (the venv's static library).
+# tools/test_codemod_sites_gen.sh then compiles a generated module as the game code is (-fvisibility=hidden), links it,
+# and reads nm for the entry sites' bodies: with CODEGEN_SITES=<a game generated with --sites: its main/ or sdk/>, that;
+# else the test's own little module (the generator's shapes, tools/test_codemod_sites_shapes.py).
+CODEGEN_SITES ?=
+UNICORN_DIR := $(firstword $(wildcard tools/venv/lib/python3*/site-packages/unicorn))
+CODEMOD_SITES_TEST := $(B)/test_codemod_sites$(if $(filter windows,$(PLATFORM)),.exe)
+$(CODEMOD_SITES_TEST): tests/codemod_sites_test.c runtime/codemod_sites.c runtime/codemod_sites.h runtime/cpu.h \
+		runtime/rt.h runtime/gamelib.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -I$(UNICORN_DIR)/include \
+		$(OSFLAGS) -o $@ tests/codemod_sites_test.c runtime/codemod_sites.c \
+		-L$(UNICORN_DIR)/lib -l:libunicorn.a -lm -lpthread
+
+.PHONY: test-codemod-sites
+ifeq ($(PLATFORM),linux)
+test-codemod-sites: $(CODEMOD_SITES_TEST) tools/test_codemod_sites_gen.sh tools/test_codemod_sites_shapes.py
+	$(CODEMOD_SITES_TEST)
+	CC="$(CC)" sh tools/test_codemod_sites_gen.sh "$(CODEGEN_SITES)"
+else
+test-codemod-sites: $(CODEMOD_SITES_TEST)
+	$(CODEMOD_SITES_TEST)
+endif
+
 # Code mods (runtime/codemod.h): tests/codemod_test.c finds a mod's folder in mods/ in both layouts, matches its sha256 to
 # the known one, computes subsdk4's base (and the ones it can't have: 1.0.0's images give 0x7003800000), and runs the
 # single-mod rule - with the real runtime/codemod.c, codemod_modules.c and mods.c (the app's parts they ask for are

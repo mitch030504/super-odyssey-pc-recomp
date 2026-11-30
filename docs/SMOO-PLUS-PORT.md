@@ -56,8 +56,11 @@ the same servers. Owner's decisions:
    - A manifest per mod build, `data/mods/smoo-plus/<hash>.sites`: guest address, original word, entry or mid.
      `tools/mod_sites.py` makes it from the release source's `syms/**/*.sym` and offsets, and a record run checks it.
    - The generator compiles each site as a check of the live instruction word.
-     - Entry sites use the `ORIGINAL_WRAPPERS` shape, so direct callers are covered too.
+     - Entry sites keep their lifted body as `f_X_original` (external, `-fvisibility=hidden`: the module's own, which its
+       `<module>_sites.c` registers) and check the word around it - and around an `ORIGINAL_WRAPPERS` wrapper, so direct
+       callers are covered too. The check is the load, the compare and the branch: nothing else runs per call.
      - Mid sites run `codemod_exec`: NOP, B/BL imm26, RET, MOV/FMOV/CMP immediate; anything else is a loud `FATAL`.
+     - The runtime's declarations sit at the top of each chunk file that has a site, not inside a function.
    - An empty manifest means the generated code is byte-identical to today.
    - Every alias write outside the manifest is logged and shown, never silent.
 5. **Bring-up, on test copies only**
