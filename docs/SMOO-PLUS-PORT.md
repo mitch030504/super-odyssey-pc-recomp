@@ -77,3 +77,46 @@ the same servers. Owner's decisions:
 - With the mod: 0 alias writes outside the manifest, puppets synced with a Ryujinx client on the same server.
 - Bench numbers in Bonneton with the mod off and on.
 - Windows still builds.
+
+## Status (2026-11-30, branch `smoo-plus`, local only)
+
+**Works, on Linux with game 1.0.0 and the official 0.6.0-pre `subsdk4` (Emulator zip):**
+- The mod boots: all five modules in rtld's list, the sail symbols resolve, 37 hooks and 12 patches install, and the
+  trampolines resolve to the lifted originals. Its layouts render ("Connecting to Server").
+- It connects to KleinTimmi/Smoo-Plus-Server 0.5-pre (built from source, run locally on 127.0.0.1:1027).
+- **Two recomp clients see each other**: each shows the other's Mario puppet with its name tag in Cap Kingdom, both
+  ways (screenshots at frame 8000 on both clients). They stay connected for a 4-minute run, and the server relays
+  their game and costume packets.
+- Vanilla is unchanged: the generated code is byte-identical (`.refs/check_vanilla.sh`), and every new runtime path
+  sits behind "a code mod is on" or the `online` setting.
+- Held frames with the mod, two clients in Cap Kingdom, per 10 s: mostly 0-5, one window of 29.
+
+**Things that weren't obvious (the fixes are in the commits):**
+- The mod's clang code has compressed jump tables. `gen.py --br-all` lifts every `br` target and doesn't split
+  functions at a table base.
+- rtld's symbol lookup order matters. A global symbol is the first loaded module's (main before sdk). The sdk's sized
+  `operator delete` reaches `operator delete` through its PLT, which is main's (the game's heap). With the sdk's own,
+  the mod's deletes hit the SDK heap (`nnmem_nlib_debug_break`). `loader.c` does rtld's lookup when a code mod is on.
+- The mod finds `nvnBootstrapLoader`, nifm and swkbd through sail, so it reaches the real SDK code. In `--sites`
+  mode those 11 SDK functions get the HLE bodies. Replacing all 71 HLE'd SDK functions hangs SDK init.
+- The mod's romfs adds new directories. `fs.c` creates them in a relocated directory table.
+- Servers tell players apart by the account id. Online, each install has its own random id, kept in the data root's
+  `online-account.bin`. Offline, the fixed id is used as before.
+
+**Running a test client (dev build):**
+- Generate `main` and `sdk` with `gen.py --sites data/mods/smoo-plus/0.6.0-pre.json`, and `subsdk4` with
+  `--br-all` at 0x7003800000. Then `make … GEN=<that dir> all`.
+- Environment: `ODYSSEY_ONLINE=1`, `ODYSSEY_SWKBD_TEXT="<server ip>;<port>"` (answers the mod's two keyboards in
+  order), and `ODYSSEY_PLAYER_NAME=<name>` (default Link). A second client needs its own `ODYSSEY_DATA_ROOT`.
+
+**Not done yet:**
+- Cross-play with Ryujinx or Switch on the same server (the owner's step). First check that two Ryujinx clients work
+  with 0.5-pre.
+- The player-facing build: `runtime/gamebuild.c` doesn't lift `subsdk4` or pass `--sites` / `--br-all` yet (see
+  `.refs/parked/w2b-gamebuild-setup.diff`). The Makefile still has broken `codemod-libs` / `MODDED_*` /
+  `CODEGEN_*` / `gen-codemod` leftovers.
+- No menu entries for `online` or the player name.
+- Linux only. Windows and macOS have no alias mapping yet, so a code mod is switched off there (`codemod_off`).
+- Untested: twists, gamemodes, the ImGui menu, and `SMOOData` save persistence across restarts.
+- Later: SR-1.0.0 (protocol family 2), and game 1.4.1. SMOO's `VersionList.sym` calls build `b424be15…` 1.3.0;
+  check that first.

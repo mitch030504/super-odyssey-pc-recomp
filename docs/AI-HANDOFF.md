@@ -61,6 +61,11 @@ standing rule for every change.
   game runs up to 3 game ticks per frame so game speed stays real time. At a forced ~35 FPS: 120-122 ticks per 2 s
   with it, 62-74 without.
 
+### Local only, on `smoo-plus`: SMOO-Plus online multiplayer
+- The official SMOO-Plus 0.6.0-pre mod binary is lifted and run as a fourth guest module, on game 1.0.0 and Linux.
+  Two recomp clients on a local Smoo-Plus server see each other. Design, status, how to run a test client, and
+  what is left: [SMOO-PLUS-PORT.md](SMOO-PLUS-PORT.md).
+
 ### Steam Deck numbers
 - Scripted Bonneton walk (bench below), defaults: **56-60 FPS** (was 42-46 before the fixes).
 - The owner's manual play on the same build: **30-56 FPS** after reaching Cap Kingdom. ~1,100-1,400 draws a frame,
