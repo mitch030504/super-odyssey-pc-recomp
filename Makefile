@@ -95,13 +95,19 @@ CODEMOD_MODS  := $(if $(wildcard $(GEN)/main-modded/*.c),main) $(if $(wildcard $
 CODEMOD_SUBSDK0 := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(wildcard $(GEN)/subsdk0/*.c)))
 CODEMOD_ENTRY   := $(B)/obj/codemod/gamelib_entry.o
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
+            $(wildcard runtime/net/*.c) \
             $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c
 RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/hle/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) \
+            $(wildcard runtime/net/*.h) \
             $(wildcard runtime/nvn/maxwell/*.h) $(wildcard runtime/nvn/vulkan/*.h) $(wildcard runtime/ui/*.h)
 UI_SRC   := $(wildcard runtime/ui/*.mm)
 UI_OBJ   := $(patsubst runtime/%.mm,$(B)/rt/%.o,$(UI_SRC))
 IMGUI_OBJ := $(B)/imgui/imgui.o $(B)/imgui/imgui_draw.o $(B)/imgui/imgui_tables.o $(B)/imgui/imgui_widgets.o \
              $(B)/imgui/imgui_impl_sdl3.o
+# Mbed TLS 3.6 (third_party/mbedtls, vendored unchanged): every library object, as imgui's, linked into the app on every
+# platform. runtime/net/tls.c is the only runtime user for now (the ssl service's client, docs/NEXTENDO.md B2).
+MBEDTLS_SRC := $(wildcard third_party/mbedtls/library/*.c)
+MBEDTLS_OBJ := $(patsubst third_party/mbedtls/library/%.c,$(B)/mbedtls/%.o,$(MBEDTLS_SRC))
 
 ifeq ($(PLATFORM),macos)
 SDL      := $(or $(DEPS),/opt/homebrew/opt/sdl3)
@@ -143,7 +149,7 @@ OSFLAGS  := -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S 
 GENARCH  ?= -march=x86-64-v3  # AVX2 + FMA for the lifted FP/SIMD code (simd.h); override for older CPUs
 GENFLAGS += -D_FILE_OFFSET_BITS=64 $(GENARCH)
 LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
-            -lvulkan-1 -lwinmm -lole32 -lruntimeobject -lshell32 -lcomdlg32 -luuid -lshaderc_shared -l:libzstd.a -lpdh -lbcrypt -lwinhttp -lwintrust -lcrypt32 \
+            -lvulkan-1 -lwinmm -lole32 -lruntimeobject -lshell32 -lcomdlg32 -luuid -lshaderc_shared -l:libzstd.a -lpdh -lbcrypt -lwinhttp -lwintrust -lcrypt32 -lws2_32 \
             $(if $(CONSOLE),,-Wl$(comma)--subsystem$(comma)windows)  # no console window (log -> SuperOdysseyRecomp.log); CONSOLE=1: one
 BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
@@ -186,7 +192,7 @@ RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
 # (Windows: library headers' own paths, e.g. an assert's __FILE__ in vk_mem_alloc.h, name MSYS2's folder - which can be
 # in the builder's user folder: written as /msys64 instead; tools/dist_check_paths.sh checks the release)
 PREFIX_MAP := $(if $(filter windows,$(PLATFORM)),-ffile-prefix-map=$(shell cygpath -m / 2>/dev/null)=/msys64)
-RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) $(PREFIX_MAP)
+RTFLAGS  := -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Iruntime -Iruntime/nvn -Ithird_party/mbedtls/include $(DEPINC) $(OSFLAGS) $(PREFIX_MAP)
 CXXFLAGS := -O2 -g -std=c++17 -I$(IMGUI) -I$(IMGUI)/backends -Iruntime -Iruntime/nvn $(DEPINC) $(PREFIX_MAP)
 
 all: $(EXE) $(if $(strip $(GEN_SRC)),$(GAMELIB))  # (strip: with no game code yet GEN_SRC is " ", which $(if) counts as set)
@@ -244,7 +250,7 @@ $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MBEDTLS_OBJ)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
@@ -270,6 +276,11 @@ $(B)/imgui/imgui_impl_%.o: $(IMGUI)/backends/imgui_impl_%.cpp
 $(B)/imgui/imgui_impl_metal.o: $(IMGUI)/backends/imgui_impl_metal.mm
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -fobjc-arc -c $< -o $@
+
+# Vendored mbedTLS: its own flags (no -Wall: not our code), every library/*.c as its own object.
+$(B)/mbedtls/%.o: third_party/mbedtls/library/%.c third_party/mbedtls/include/mbedtls/mbedtls_config.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -Ithird_party/mbedtls/include -Ithird_party/mbedtls/library -c $< -o $@
 
 # Python: tools/venv (macOS, Linux: bin/python, Windows: Scripts/python.exe)
 PY := $(firstword $(wildcard tools/venv/bin/python) $(wildcard tools/venv/Scripts/python.exe))
@@ -340,7 +351,7 @@ $(B)/ptbr-test.o: tools/test_ptbr_install.c runtime/ptbr_install.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 
 PTBR_TEST := $(B)/test_ptbr_install$(if $(filter windows,$(PLATFORM)),.exe)
-$(PTBR_TEST): $(filter-out $(B)/rt/main.o,$(RT_OBJ)) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(B)/ptbr-test-main.o $(B)/ptbr-test.o
+$(PTBR_TEST): $(filter-out $(B)/rt/main.o,$(RT_OBJ)) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MBEDTLS_OBJ) $(B)/ptbr-test-main.o $(B)/ptbr-test.o
 	$(CXX) -o $@ $^ $(filter-out -Wl$(comma)--out-implib% -Wl$(comma)--subsystem%,$(LDFLAGS))
 
 .PHONY: test-ptbr-installer
@@ -374,6 +385,20 @@ $(SSL_TRACE_TEST): tests/ssl_trace_test.c runtime/services/ssl.c runtime/ipc.c r
 .PHONY: test-ssl-trace
 test-ssl-trace: $(SSL_TRACE_TEST)
 	$(SSL_TRACE_TEST)
+
+# The TLS client layer (runtime/net/tls.c) on vendored mbedTLS: tests/tls_test.c makes a CA and server certificates with
+# the same library, runs a TLS echo server on 127.0.0.1 and checks handshakes, SNI, ALPN, pin refusal and both socket
+# modes. Run from the checkout root (nextendo_trust_load reads data/nextendo). No game files, no outside network.
+TLS_TEST_SRC := tests/tls_test.c runtime/net/tls.c runtime/net/nextendo_trust.c
+TLS_TEST := $(B)/test_tls$(if $(filter windows,$(PLATFORM)),.exe)
+$(TLS_TEST): $(TLS_TEST_SRC) runtime/net/tls.h runtime/net/nextendo_trust.h runtime/paths.h $(MBEDTLS_OBJ)
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Itests -Iruntime -Ithird_party/mbedtls/include \
+		$(OSFLAGS) -o $@ $(TLS_TEST_SRC) $(MBEDTLS_OBJ) $(if $(filter windows,$(PLATFORM)),-lws2_32 -lbcrypt,) -lpthread
+
+.PHONY: test-ssl
+test-ssl: $(TLS_TEST)
+	$(TLS_TEST)
 
 # The account nickname setting (runtime/settings.c settings_player_name; the menu's Mods tab, Player name):
 # tests/settings_player_name_test.c includes settings.c itself (its read-once values started over between checks) -

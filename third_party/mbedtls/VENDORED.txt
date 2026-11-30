@@ -1,0 +1,4 @@
+Mbed TLS 3.6.8 (LTS), from the official release mbedtls-3.6.8.tar.bz2
+(https://github.com/Mbed-TLS/mbedtls/releases/tag/mbedtls-3.6.8), sha256
+bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b, checked against the release's sha256sum file.
+Only include/, library/, LICENSE and README.md are kept, unchanged. Apache-2.0 (LICENSE).
