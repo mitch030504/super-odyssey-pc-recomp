@@ -509,6 +509,20 @@ $(SETTINGS_NAME_TEST): tests/settings_player_name_test.c runtime/settings.c runt
 test-settings-player-name: $(SETTINGS_NAME_TEST)
 	$(SETTINGS_NAME_TEST)
 
+# The display version in control.nacp (runtime/nxpkg.c nacp_display_version; docs/NEXTENDO.md, B4): tests/nacp_test.c -
+# "1.4.1", a full 16-byte field with no NUL, space padding, an empty field, a non-ASCII byte and a short buffer. The real
+# nxpkg.c and nxcrypto.c are linked; no game files and no keys.
+NACP_TEST := $(B)/test_nacp$(if $(filter windows,$(PLATFORM)),.exe)
+$(NACP_TEST): tests/nacp_test.c runtime/nxpkg.c runtime/nxpkg.h runtime/nxcrypto.c runtime/nxcrypto.h runtime/rt.h \
+		runtime/platform.h runtime/cpu.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-o $@ tests/nacp_test.c runtime/nxpkg.c runtime/nxcrypto.c $(if $(filter windows,$(PLATFORM)),-lws2_32,) -lpthread
+
+.PHONY: test-nacp
+test-nacp: $(NACP_TEST)
+	$(NACP_TEST)
+
 # Code mods' live sites (runtime/codemod_sites.c; docs/SMOO-PLUS-PORT.md, section 4): tests/codemod_sites_test.c - the
 # words a mod writes, each checked (registers against Unicorn, an emulator; a CMP's flags against the encoding; the jumps
 # and x30; an entry site's switch between its body and the mod's word, a mid site's original and its nop), and the fatal

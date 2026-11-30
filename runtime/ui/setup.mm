@@ -315,6 +315,10 @@ static bool files_from_package(const std::string &root, const std::string &pkg, 
         fail(u ? "Reading the update failed" : "Reading the game file failed", why);
         return false;
     }
+    // The game's control.nacp (its display version, which Nextendo's server checks): the game runs without it, so a
+    // package that doesn't have one must not stop the import - only Nextendo needs it.
+    if (!nxpkg_extract_control_nacp(u ? u : p, (root + "/control.nacp").c_str(), why, sizeof why))
+        LOG("[setup] control.nacp was not saved: %s\n", why);
     if (loader_peek_game((root + "/exefs/main").c_str()) != GAME_ODYSSEY) {
         nxpkg_close(p), nxpkg_close(u);
         fail("Wrong version of the game", u ? "That update isn't version 1.4.1 of Super Mario Odyssey."

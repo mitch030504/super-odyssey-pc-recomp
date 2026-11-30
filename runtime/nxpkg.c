@@ -1,10 +1,10 @@
 // The player's game package read in place (nxpkg.h): NSP (PFS0) or XCI (HFS0 secure partition) -> the base game's
-// Program NCA -> its ExeFS (PFS0, block hashes) and RomFS (IVFC, six hash levels). Decryption with the player's own
-// prod.keys: the NCA header (AES-XTS, header_key), the section key from the key area (key_area_key_application_XX) or a
-// common ticket in the package (titlekek_XX), the sections (AES-CTR). A C port of MacNativeGames' extract_exefs.py and
-// extract_romfs.py (MIT, tools/vendor/macnativegames). AES and SHA-256: runtime/nxcrypto.c (the same on every OS). File
-// names come in as UTF-8 (Windows: wide-character calls). Key values stay in this process's memory, are wiped on close
-// and never logged.
+// Program NCA -> its ExeFS (PFS0, block hashes) and RomFS (IVFC, six hash levels), and the game's Control NCA ->
+// /control.nacp (Nextendo's display version). Decryption with the player's own prod.keys: the NCA header (AES-XTS,
+// header_key), the section key from the key area (key_area_key_application_XX) or a common ticket in the package
+// (titlekek_XX), the sections (AES-CTR). A C port of MacNativeGames' extract_exefs.py and extract_romfs.py (MIT,
+// tools/vendor/macnativegames). AES and SHA-256: runtime/nxcrypto.c (the same on every OS). File names come in as UTF-8
+// (Windows: wide-character calls). Key values stay in this process's memory, are wiped on close and never logged.
 #include "nxpkg.h"
 
 #include <stdio.h>
@@ -221,6 +221,11 @@ struct NxPkg {
     uint8_t hdr[0xC00];           // its header, decrypted
     uint8_t ctr_key[16];          // its section key
     bool is_update;               // the update's Program NCA (its RomFS a BKTR patch over the base game's)
+    // The game's Control NCA (content type 2): its RomFS holds /control.nacp, whose display version Nextendo's server
+    // checks. It is a different NCA with its own key area or ticket, so it is remembered beside the Program NCA.
+    bool has_control;
+    uint64_t ctl_off, ctl_size;
+    uint8_t ctl_hdr[0xC00];       // its header, decrypted
 };
 
 // A PFS0 (stride 24) or HFS0 (stride 64) table at off, bounded by bound bytes: its files, absolute offsets.
@@ -287,6 +292,39 @@ static bool ticket_key(NxPkg *p, const uint8_t rid[16], uint8_t key[16]) {
     return false;
 }
 
+// The section key of one NCA (hdr: its decrypted header): from its key area (key_area_key_application_XX) when it has no
+// rights id, else from a common ticket in the package (titlekek_XX). Every NCA uses its own: the Control NCA's key area
+// is not the Program NCA's. Key values stay here and are wiped on the way out.
+static bool nca_section_key(NxPkg *p, const uint8_t hdr[0xC00], uint8_t key[16], char *why, size_t why_size) {
+    int gen = (hdr[0x206] > hdr[0x220] ? hdr[0x206] : hdr[0x220]) - 1;
+    char name[48];
+    static const uint8_t zero[16];
+    if (gen < 0) gen = 0;
+    if (memcmp(hdr + 0x230, zero, 16)) {
+        uint8_t enc[16];
+        if (!ticket_key(p, hdr + 0x230, enc)) FAIL("The NSP has no common ticket for the game, so it can't be decrypted. Dump it again.");
+        snprintf(name, sizeof name, "titlekek_%02x", gen);
+        const Key *k = key_get(&p->keys, name, 16);
+        if (!k) FAIL("prod.keys has no %s: dump the keys from your console again (current firmware).", name);
+        bool ok = ecb_once(k->v, false, enc, key, 16);
+        nx_wipe(enc, sizeof enc);
+        if (!ok) FAIL("The title key couldn't be decrypted.");
+    } else {
+        if (hdr[0x207] != 0) FAIL("Unsupported key area in the game file.");
+        snprintf(name, sizeof name, "key_area_key_application_%02x", gen);
+        const Key *k = key_get(&p->keys, name, 16);
+        if (!k) FAIL("prod.keys has no %s: dump the keys from your console again (current firmware).", name);
+        uint8_t area[64];
+        bool ok = ecb_once(k->v, false, hdr + 0x300, area, 64);
+        memcpy(key, area + 32, 16);
+        nx_wipe(area, sizeof area);
+        if (!ok) FAIL("The game file's key area couldn't be decrypted.");
+    }
+    return true;
+fail:
+    return false;
+}
+
 // update: the update's Program NCA (a BKTR section patching the base game's RomFS), else the base game's
 static NxPkg *open_pkg(const char *package, const char *keys, bool update, char *why, size_t why_size) {
     NxPkg *p = calloc(1, sizeof *p);
@@ -330,6 +368,14 @@ static NxPkg *open_pkg(const char *package, const char *keys, bool update, char 
         for (int s = 0; s < 4; s++) bktr |= hdr[0x400 + s * 0x200 + 4] == 4;
         if (type == 1 && title == UPDATE_TITLE) found_update = true;
         if (title != BASE_TITLE && title != UPDATE_TITLE) found_other = true;
+        // The Control NCA (type 2): its RomFS holds /control.nacp, the game's display version. An update package has its
+        // own Control NCA, which is the one a 1.4.1 install must keep. Its header carries the game's program id (the base
+        // title, as the update's Program NCA does); the update title is accepted too.
+        if (type == 2 && (title == BASE_TITLE || title == UPDATE_TITLE)) {
+            p->has_control = true;
+            p->ctl_off = p->e[i].off, p->ctl_size = p->e[i].size;
+            memcpy(p->ctl_hdr, hdr, sizeof hdr);
+        }
         if (type != 0 || title != BASE_TITLE) continue;
         if (bktr != update) {
             if (bktr) found_update = true;
@@ -345,33 +391,7 @@ static NxPkg *open_pkg(const char *package, const char *keys, bool update, char 
     if (programs != 1)
         FAIL(found_other ? "That isn't Super Mario Odyssey (or it's a package with several games or DLC)."
                          : update ? "No update found in that file." : "No base game found in that file.");
-    {
-        int gen = (p->hdr[0x206] > p->hdr[0x220] ? p->hdr[0x206] : p->hdr[0x220]) - 1;
-        if (gen < 0) gen = 0;
-        char name[48];
-        static const uint8_t zero[16];
-        const uint8_t *rid = p->hdr + 0x230;
-        if (memcmp(rid, zero, 16)) {
-            uint8_t enc[16];
-            if (!ticket_key(p, rid, enc)) FAIL("The NSP has no common ticket for the game, so it can't be decrypted. Dump it again.");
-            snprintf(name, sizeof name, "titlekek_%02x", gen);
-            const Key *k = key_get(&p->keys, name, 16);
-            if (!k) FAIL("prod.keys has no %s: dump the keys from your console again (current firmware).", name);
-            bool ok = ecb_once(k->v, false, enc, p->ctr_key, 16);
-            nx_wipe(enc, sizeof enc);
-            if (!ok) FAIL("The title key couldn't be decrypted.");
-        } else {
-            if (p->hdr[0x207] != 0) FAIL("Unsupported key area in the game file.");
-            snprintf(name, sizeof name, "key_area_key_application_%02x", gen);
-            const Key *k = key_get(&p->keys, name, 16);
-            if (!k) FAIL("prod.keys has no %s: dump the keys from your console again (current firmware).", name);
-            uint8_t area[64];
-            bool ok = ecb_once(k->v, false, p->hdr + 0x300, area, 64);
-            memcpy(p->ctr_key, area + 32, 16);
-            nx_wipe(area, sizeof area);
-            if (!ok) FAIL("The game file's key area couldn't be decrypted.");
-        }
-    }
+    if (!nca_section_key(p, p->hdr, p->ctr_key, why, why_size)) goto fail;
     p->is_update = update;
     LOG("[nxpkg] %s: %d files, %s Program NCA %llu MB\n", package, p->ne, update ? "update" : "base",
         (unsigned long long)(p->nca_size >> 20));
@@ -399,19 +419,25 @@ void nxpkg_close(NxPkg *p) {
 }
 
 // ------------------------------------------------------------------ sections
-typedef struct { NxPkg *p; const uint8_t *fs; uint64_t start, size; NxAes key; uint8_t *ks; } Section;
+// One section of one NCA: its FS header and where the section's data starts in the package. base is the NCA's own offset
+// (the Control NCA's sections are read the same way as the Program NCA's, from another part of the file).
+typedef struct { NxPkg *p; const uint8_t *fs; uint64_t base, start, size; NxAes key; uint8_t *ks; } Section;
 
-static bool section_open(NxPkg *p, int i, Section *s) {
-    uint64_t st = (uint64_t)le32(p->hdr + 0x240 + i * 16) * 0x200, en = (uint64_t)le32(p->hdr + 0x244 + i * 16) * 0x200;
+static bool section_open_nca(NxPkg *p, const uint8_t hdr[0xC00], const uint8_t ctr_key[16], uint64_t base, int i, Section *s) {
+    uint64_t st = (uint64_t)le32(hdr + 0x240 + i * 16) * 0x200, en = (uint64_t)le32(hdr + 0x244 + i * 16) * 0x200;
     if (!st) return false;
-    const uint8_t *fs = p->hdr + 0x400 + i * 0x200;
+    const uint8_t *fs = hdr + 0x400 + i * 0x200;
     uint8_t h[32];
     sha256(fs, 0x200, h);
-    if (memcmp(h, p->hdr + 0x280 + i * 32, 32)) return false;
-    s->p = p, s->fs = fs, s->start = st, s->size = en - st;
-    nx_aes_init(&s->key, p->ctr_key);
+    if (memcmp(h, hdr + 0x280 + i * 32, 32)) return false;
+    s->p = p, s->fs = fs, s->base = base, s->start = st, s->size = en - st;
+    nx_aes_init(&s->key, ctr_key);
     s->ks = malloc(CHUNK + 32);
     return s->ks != NULL;
+}
+// The Program NCA's section i (the package's base or update Program NCA: nca_off).
+static bool section_open(NxPkg *p, int i, Section *s) {
+    return section_open_nca(p, p->hdr, p->ctr_key, p->nca_off, i, s);
 }
 static void section_close(Section *s) {
     nx_wipe(&s->key, sizeof s->key);
@@ -435,11 +461,11 @@ static bool section_read_ctr(Section *s, uint64_t rel, uint8_t *dst, size_t size
         nx_aes_encrypt(&s->key, ctr, ctr, blocks * 16);
         if (skip) {
             uint8_t first[16];
-            if (!read_at(s->p->f, s->p->nca_off + aligned, first, 16)) return false;
+            if (!read_at(s->p->f, s->base + aligned, first, 16)) return false;
             size_t k = 16 - skip < n ? 16 - skip : n;
             for (size_t j = 0; j < k; j++) dst[j] = first[skip + j] ^ ctr[skip + j];
-            if (n > k && !read_at(s->p->f, s->p->nca_off + aligned + 16, dst + k, n - k)) return false;
-        } else if (!read_at(s->p->f, s->p->nca_off + abs, dst, n)) {
+            if (n > k && !read_at(s->p->f, s->base + aligned + 16, dst + k, n - k)) return false;
+        } else if (!read_at(s->p->f, s->base + abs, dst, n)) {
             return false;
         }
         for (size_t j = skip ? 16 - skip : 0; j < n; j++) dst[j] ^= ctr[skip + j];
@@ -501,16 +527,18 @@ fail:
     return false;
 }
 
-static int romfs_section(NxPkg *p) {
+// The RomFS section of an NCA (hdr: its decrypted header). bktr: an update's Program NCA (AES-CTR with BKTR, crypt type
+// 4); a Control NCA's RomFS is an ordinary one, even in an update package.
+static int romfs_section_of(const uint8_t hdr[0xC00], bool bktr) {
     for (int i = 0; i < 4; i++) {
-        const uint8_t *fs = p->hdr + 0x400 + i * 0x200;
-        // (an update's: AES-CTR with BKTR, crypt type 4)
-        if (le32(p->hdr + 0x240 + i * 16) && fs[2] == 0 && fs[3] == 3 && fs[4] == (p->is_update ? 4 : 3) &&
+        const uint8_t *fs = hdr + 0x400 + i * 0x200;
+        if (le32(hdr + 0x240 + i * 16) && fs[2] == 0 && fs[3] == 3 && fs[4] == (bktr ? 4 : 3) &&
             !memcmp(fs + 8, "IVFC", 4))
             return i;
     }
     return -1;
 }
+static int romfs_section(NxPkg *p) { return romfs_section_of(p->hdr, p->is_update); }
 
 uint64_t nxpkg_romfs_size(NxPkg *p) {
     int i = romfs_section(p);
@@ -518,12 +546,18 @@ uint64_t nxpkg_romfs_size(NxPkg *p) {
 }
 
 // The RomFS image of an IVFC section (fs: its FS header, read through rd): every block of all six hash levels checked,
-// the last level (the image) written to out.
+// the last level (the image) written through sink. out is the file the sink writes, for the messages (a buffer sink for
+// the Control NCA, whose data is small enough to hold in memory).
 typedef bool (*ReadFn)(void *ctx, uint64_t off, uint8_t *dst, size_t n);
-static bool extract_ivfc(const uint8_t *fs, ReadFn rd, void *rctx, const char *out, void (*progress)(uint64_t, uint64_t),
-                         char *why, size_t why_size) {
+typedef struct {
+    bool (*open)(void *ctx, const char *path);
+    bool (*write)(void *ctx, const void *src, size_t n);
+    bool (*close)(void *ctx);
+    void *ctx;
+} ImageSink;
+static bool extract_ivfc(const uint8_t *fs, ReadFn rd, void *rctx, const char *out, const ImageSink *sink,
+                         void (*progress)(uint64_t, uint64_t), char *why, size_t why_size) {
     uint8_t *parent = NULL, *next = NULL, *buf = malloc(CHUNK);
-    Fh o = FH_NONE;
     if (!buf) FAIL("Out of memory.");
     if (le32(fs + 12) != 0x20000 || le32(fs + 16) != 32 || le32(fs + 20) != 7) FAIL("Unsupported game data layout.");
     size_t plen = 32;
@@ -533,8 +567,7 @@ static bool extract_ivfc(const uint8_t *fs, ReadFn rd, void *rctx, const char *o
     uint64_t total = 0;
     for (int l = 0; l < 6; l++) total += le64(fs + 0x18 + l * 24 + 8);
     uint64_t done = 0;
-    o = open_w(out, true);
-    if (o == FH_NONE) FAIL("%s couldn't be written.", out);
+    if (!sink->open(sink->ctx, out)) FAIL("%s couldn't be written.", out);
     for (int l = 0; l < 6; l++) {
         const uint8_t *lv = fs + 0x18 + l * 24;
         uint64_t off = le64(lv), size = le64(lv + 8);
@@ -562,35 +595,69 @@ static bool extract_ivfc(const uint8_t *fs, ReadFn rd, void *rctx, const char *o
                          l, (unsigned long long)block);
             }
             if (l < 5) memcpy(next + pos, buf, n);
-            else if (!write_all(o, buf, n)) FAIL("Writing the game data failed (disk full?).");
+            else if (!sink->write(sink->ctx, buf, n)) FAIL("Writing the game data failed (disk full?).");
             done += n;
             if (progress) progress(done, total);
         }
         if (l < 5) { free(parent); parent = next; next = NULL; plen = (size_t)size; }
     }
-    if (!fh_close(o)) { o = FH_NONE; FAIL("Writing the game data failed (disk full?)."); }
-    o = FH_NONE;
+    if (!sink->close(sink->ctx)) FAIL("Writing the game data failed (disk full?).");
     free(buf), free(parent);
     LOG("[nxpkg] RomFS: %llu bytes, all six hash levels verified\n", (unsigned long long)le64(fs + 0x18 + 5 * 24 + 8));
     return true;
 fail:
-    if (o != FH_NONE) fh_close(o);
+    sink->close(sink->ctx);
     free(buf), free(parent), free(next);
     LOG("[nxpkg] RomFS: %s\n", why ? why : "failed");
     return false;
+}
+
+// ImageSink: the file out (opened when the layout checks passed, as before), or a buffer.
+typedef struct { Fh f; } FileSink;
+static bool file_sink_open(void *ctx, const char *path) {
+    FileSink *s = ctx;
+    s->f = open_w(path, true);
+    return s->f != FH_NONE;
+}
+static bool file_sink_write(void *ctx, const void *src, size_t n) { return write_all(((FileSink *)ctx)->f, src, n); }
+static bool file_sink_close(void *ctx) {
+    FileSink *s = ctx;
+    if (s->f == FH_NONE) return true;
+    Fh f = s->f;
+    s->f = FH_NONE;
+    return fh_close(f);
+}
+typedef struct { uint8_t *p; size_t n, cap; } MemSink;
+static bool mem_sink_open(void *ctx, const char *path) {
+    (void)path;
+    ((MemSink *)ctx)->n = 0;
+    return true;
+}
+static bool mem_sink_write(void *ctx, const void *src, size_t n) {
+    MemSink *s = ctx;
+    if (n > s->cap - s->n) return false;
+    memcpy(s->p + s->n, src, n);
+    s->n += n;
+    return true;
+}
+static bool mem_sink_close(void *ctx) {
+    (void)ctx;
+    return true;
 }
 
 static bool read_section(void *s, uint64_t off, uint8_t *dst, size_t n) { return section_read((Section *)s, off, dst, n); }
 
 bool nxpkg_extract_romfs(NxPkg *p, const char *out, void (*progress)(uint64_t, uint64_t), char *why, size_t why_size) {
     Section s = {0};
+    FileSink f = {FH_NONE};
+    ImageSink sink = {file_sink_open, file_sink_write, file_sink_close, &f};
     int i = romfs_section(p);
     if (p->is_update || i < 0 || !section_open(p, i, &s)) {
         section_close(&s);
         if (why && why_size) snprintf(why, why_size, "The game file has no readable game data (RomFS) section.");
         return false;
     }
-    bool ok = extract_ivfc(s.fs, read_section, &s, out, progress, why, why_size);
+    bool ok = extract_ivfc(s.fs, read_section, &s, out, &sink, progress, why, why_size);
     section_close(&s);
     return ok;
 }
@@ -701,16 +768,92 @@ static bool bktr_read(void *ctx, uint64_t v, uint8_t *dst, size_t n) {
 bool nxpkg_extract_romfs_patched(NxPkg *base, NxPkg *update, const char *out, void (*progress)(uint64_t, uint64_t),
                                  char *why, size_t why_size) {
     Bktr b = {0};
+    FileSink f = {FH_NONE};
+    ImageSink sink = {file_sink_open, file_sink_write, file_sink_close, &f};
     int bi = romfs_section(base), ui = romfs_section(update);
     bool ok = false;
     if (base->is_update || !update->is_update || bi < 0 || ui < 0 || !section_open(base, bi, &b.base) ||
         !section_open(update, ui, &b.upd)) {
         if (why && why_size) snprintf(why, why_size, "The base game's or the update's game data section can't be read.");
     } else if (bktr_tables(&b, why, why_size)) {
-        ok = extract_ivfc(b.upd.fs, bktr_read, &b, out, progress, why, why_size);
+        ok = extract_ivfc(b.upd.fs, bktr_read, &b, out, &sink, progress, why, why_size);
     }
     section_close(&b.base), section_close(&b.upd);
     free(b.r), free(b.ss);
+    return ok;
+}
+
+// ------------------------------------------------------------------ the Control NCA's /control.nacp
+// Nextendo's game server checks the game's display version: a 0x10-byte string at 0x3060 of control.nacp, which lives in
+// the Control NCA's own small RomFS. That NCA has its own key area or ticket, so it is decrypted here with its own key.
+// A missing file only affects Nextendo (the game itself runs): the caller can carry on.
+const char *nacp_display_version(const uint8_t *nacp, size_t len, char out[17]) {
+    if (!nacp || !out || len < 0x3060 + 16) return NULL;
+    const uint8_t *v = nacp + 0x3060;
+    size_t n = 0;
+    while (n < 16 && v[n]) n++;
+    while (n && (v[n - 1] == ' ' || v[n - 1] == '\t')) n--;  // (the field is padded with spaces)
+    if (!n) return NULL;
+    for (size_t i = 0; i < n; i++)
+        if (v[i] < 0x20 || v[i] > 0x7e) return NULL;
+    memcpy(out, v, n);
+    out[n] = 0;
+    return out;
+}
+
+bool nxpkg_extract_control_nacp(NxPkg *p, const char *path, char *why, size_t why_size) {
+    Section s = {0};
+    uint8_t key[16] = {0}, *image = NULL;
+    uint64_t img_size, doff, dsz, foff, fsz, data;
+    bool ok = false;
+    if (!p->has_control) FAIL("The game file has no Control NCA, so it has no control.nacp.");
+    if (!nca_section_key(p, p->ctl_hdr, key, why, why_size)) goto fail;
+    int i = romfs_section_of(p->ctl_hdr, false);
+    if (i < 0 || !section_open_nca(p, p->ctl_hdr, key, p->ctl_off, i, &s))
+        FAIL("The Control NCA has no readable game data (RomFS) section.");
+    img_size = le64(s.fs + 0x18 + 5 * 24 + 8);
+    if (img_size < 80 || img_size > (16u << 20)) FAIL("The Control NCA's game data is an unexpected size.");
+    image = malloc((size_t)img_size);
+    if (!image) FAIL("Out of memory.");
+    {
+        MemSink m = {image, 0, (size_t)img_size};
+        ImageSink sink = {mem_sink_open, mem_sink_write, mem_sink_close, &m};
+        if (!extract_ivfc(s.fs, read_section, &s, path, &sink, NULL, why, why_size)) goto fail;
+    }
+    // The RomFS image's own tables (romfs_image_extract_dir reads the same): the root directory's first file, then the
+    // files' sibling chain. These offsets are from the image's start; a file's data is at the image's data offset + its
+    // own. /control.nacp is at the root, and is exactly a NACP (0x4000 bytes).
+    if (le64(image) != 80) FAIL("The Control NCA's game data is broken.");
+    doff = le64(image + 24), dsz = le64(image + 32), foff = le64(image + 56), fsz = le64(image + 64);
+    data = le64(image + 72);
+    if (doff + dsz > img_size || foff + fsz > img_size || data > img_size) FAIL("The Control NCA's game data is broken.");
+    {
+        uint32_t f = dsz >= 24 ? le32(image + doff + 12) : 0xFFFFFFFFu;
+        for (int guard = 0; f != 0xFFFFFFFFu && guard < 100000; guard++) {
+            const uint8_t *e;
+            uint32_t nl;
+            if ((uint64_t)f + 32 > fsz) break;
+            e = image + foff + f;
+            nl = le32(e + 28);
+            if ((uint64_t)f + 32 + nl > fsz || !nl || nl > 255) break;
+            if (nl == 12 && !memcmp(e + 32, "control.nacp", 12)) {
+                uint64_t off = le64(e + 8), size = le64(e + 16);
+                if (size != 0x4000)
+                    FAIL("The Control NCA's control.nacp is %llu bytes, not 0x4000.", (unsigned long long)size);
+                if (off + size > img_size - data) FAIL("The Control NCA's control.nacp is outside its game data.");
+                if (!write_file(path, image + data + off, (size_t)size)) FAIL("Writing %s failed (disk full?).", path);
+                ok = true;
+                break;
+            }
+            f = le32(e + 4);
+        }
+        if (!ok) FAIL("The Control NCA has no /control.nacp.");
+    }
+fail:
+    nx_wipe(key, sizeof key);
+    free(image);
+    section_close(&s);
+    if (!ok) LOG("[nxpkg] control.nacp: %s\n", why && why[0] ? why : "failed");
     return ok;
 }
 

@@ -1,6 +1,7 @@
 // Reading the player's own game package (an NSP or XCI dumped from their console) in place, with their own prod.keys:
-// the base game's ExeFS (code modules) and its RomFS image, decrypted and verified (runtime/nxpkg.c). Used by the
-// setup instead of an extracted exefs/romfs folder. Key values are only ever held in memory and never logged.
+// the base game's ExeFS (code modules), its RomFS image and its Control NCA's control.nacp, decrypted and verified
+// (runtime/nxpkg.c). Used by the setup instead of an extracted exefs/romfs folder. Key values are only ever held in
+// memory and never logged.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -33,6 +34,13 @@ bool nxpkg_extract_romfs(NxPkg *p, const char *out, void (*progress)(uint64_t do
 // result verified. nxpkg_romfs_size(update) is its size.
 bool nxpkg_extract_romfs_patched(NxPkg *base, NxPkg *update, const char *out, void (*progress)(uint64_t done, uint64_t total),
                                  char *why, size_t why_size);
+
+// The game's Control NCA's /control.nacp (0x4000 bytes) to the file path, created or replaced. Nextendo's game server
+// reads the display version from it; a game without it still runs, so a failure here can be logged and passed over.
+bool nxpkg_extract_control_nacp(NxPkg *p, const char *path, char *why, size_t why_size);
+// The display version in a control.nacp buffer: the 0x10-byte field at 0x3060, up to the first NUL, printable ASCII
+// only. Returns out (17 bytes, filled) or NULL when the field is empty or not printable ASCII, or the buffer is too short.
+const char *nacp_display_version(const uint8_t *nacp, size_t len, char out[17]);
 
 // Copies the folder `dir` (e.g. "MovieData") out of a RomFS image file into the folder out (created).
 bool romfs_image_extract_dir(const char *image, const char *dir, const char *out, char *why, size_t why_size);
