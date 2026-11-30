@@ -166,6 +166,11 @@ and no matching server release. Progress and test setup: "SR-1.0.0" below.
 - **One smoo.it live session (owner-approved, once; ask again before any other):** client A as "RecompTest" on
   `schwegelbin.smoo.it:1027` for 3 minutes: "Socket Connected", 1/8 players, no socket errors, clean disconnect.
 
+- **Kingdom tour (2026-11-30):** one SR client connected to the local server, flown with
+  `ODYSSEY_WARP=world:<kingdom>@<frame>;...` from Cap to Cascade, Sand, Wooded, Metro, Seaside and Luncheon in 5 minutes
+  (A pressed every second for the Odyssey's first-flight tutorial): every kingdom loaded, no crash, no socket error,
+  59 FPS a minute on average (worst frames ~0.55 s: the kingdom loads).
+
 **Findings**
 - LibHakkun 6c232a22 (SR's pin): OS edges unchanged (`test-codemod-os` 71/71 with SR). Hook backups are a static
   5-word block per hook that relocates the overwritten word; all 30 SR trampoline targets start with a plain
@@ -177,6 +182,10 @@ and no matching server release. Progress and test setup: "SR-1.0.0" below.
   (seen for the checkpoint, type 14). KleinTimmi/Smoo-Plus-Server master has the speedrun packet set too.
 - SMOO's `VersionList.sym` calls build `b424be15...` 1.3.0 (the update this PC's packages hold; the runtime labels it
   "v1.4.1"). SR-1.0.0 itself is built for game 1.0.0 only.
+
+- Scripted input in zsh: build `ODYSSEY_INPUT` strings with braces or outside the shell. `"$f:A:6"` in zsh is the `:A`
+  modifier (absolute path), so `900:A:6` became `<cwd>/900:6` and no button was ever pressed: that, not the runtime, was
+  the "scripted input doesn't reach the 1.4.1 Update Notifications screen" gap of the earlier session.
 
 **Test setup on this PC**
 - `~/sopr-test-sr-a`, `~/sopr-test-sr-b` (SR clients, game 1.0.0 via `extracted -> ~/sopr-test-100/extracted`, each
