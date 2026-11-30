@@ -66,13 +66,23 @@ GuestFn codemod_site_original(uint64_t addr) {
     return NULL;
 }
 
+// An entry site's original word (what a trampoline's backup copies first); false: no entry site at addr
+bool codemod_site_orig_word(uint64_t addr, uint32_t *w) {
+    for (int i = 0; i < g_nsites; i++)
+        if (g_sites[i].addr == addr && g_sites[i].kind == CODEMOD_SITE_ENTRY) {
+            *w = (uint32_t)g_sites[i].orig;
+            return true;
+        }
+    return false;
+}
+
 // ---- decoding the words a mod writes
 
 static uint64_t sext(uint64_t v, int n) { return (uint64_t)((int64_t)(v << (64 - n)) >> (64 - n)); }
 
-// Where a site's word sends the lifted code: the guest function at c->pc, as a tail call (cpu.h's rt_dispatch never
-// returns; x30 is the caller's throughout). A function of its own, called last in each of codemod_enter's and
-// codemod_exec's jumps: the one call every one of them makes, so a test defines rt_dispatch and sees each.
+// Where a site's word sends the lifted code: the guest function at c->pc (rt_dispatch runs it and returns when it
+// returns, as a lifted blr does). A function of its own, the one call every jump of codemod_enter's and codemod_exec's
+// makes, so a test defines rt_dispatch and sees each.
 void codemod_site_tail(Cpu *c) {
     __attribute__((musttail)) return rt_dispatch(c);
 }
@@ -192,26 +202,27 @@ int codemod_exec(Cpu *c, uint64_t a, uint32_t w) {
     if (w == 0xD503201F) return 0;  // NOP
     if ((w & 0x7C000000u) == 0x14000000u) {  // B / BL: the mod's function
         uint64_t target = a + sext(w & 0x03FFFFFFu, 26) * 4;
-        if ((w & 0x80000000u) == 0) {
+        if ((w & 0x80000000u) == 0) {  // B: a tail call - the lifted function is done when it returns
             c->pc = target;
             codemod_site_tail(c);
+            return 1;
         }
-        c->x[30] = a + 4;
+        c->x[30] = a + 4;  // BL: and on with the next instruction
         c->pc = target;
         codemod_site_tail(c);
+        return 0;
     }
-    if ((w & 0xFFFFFC1Fu) == 0xD65F0000u) {  // RET Xn: the lifted function returns
+    if ((w & 0xFFFFFC1Fu) == 0xD65F0000u) return 1;  // RET Xn: the lifted function returns (to x30, its caller's)
+    if ((w & 0xFFFFFC1Fu) == 0xD61F0000u) {  // BR Xn: into the mod's function (no return address): a tail call
         c->pc = c->x[rn];
         codemod_site_tail(c);
-    }
-    if ((w & 0xFFFFFC1Fu) == 0xD61F0000u) {  // BR Xn: into the mod's function (no return address)
-        c->pc = c->x[rn];
-        codemod_site_tail(c);
+        return 1;
     }
     if ((w & 0xFFFFFC1Fu) == 0xD63F0000u) {  // BLR Xn: and back to the next instruction
         c->x[30] = a + 4;
         c->pc = c->x[rn];
         codemod_site_tail(c);
+        return 0;
     }
     if ((w & 0x1F800000u) == 0x12800000u) {  // MOVZ / MOVN
         uint32_t hw = (w >> 21) & 3u, opc = (w >> 29) & 3u;

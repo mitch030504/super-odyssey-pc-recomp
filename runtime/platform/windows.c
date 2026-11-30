@@ -87,6 +87,23 @@ int plat_protect(uint64_t addr, uint64_t size, int prot) {
     return VirtualProtect((void *)(uintptr_t)addr, size, p, &old) ? 0 : -1;
 }
 
+// A code mod's RW alias of the modules' code (platform.h, kernel.c svcMapProcessMemory): not here yet. A second mapping of
+// the same physical pages is CreateFileMapping2 with SEC_IMAGE_NO_EXECUTE or MapViewOfFileEx3 (Win10 1803: 2 MB-aligned
+// regions only), or a section of the pagefile with PAGE_READWRITE mapped twice; until then the mod doesn't load (the game
+// runs vanilla).
+bool plat_share(uint64_t addr, uint64_t size) {
+    (void)addr; (void)size;
+    return false;
+}
+bool plat_alias(uint64_t dst, uint64_t src, uint64_t size) {
+    (void)dst; (void)src; (void)size;
+    return false;
+}
+bool plat_unalias(uint64_t dst, uint64_t size) {
+    (void)dst; (void)size;
+    return false;
+}
+
 // ---- time
 static LARGE_INTEGER qpf;
 

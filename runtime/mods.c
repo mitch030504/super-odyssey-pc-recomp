@@ -226,7 +226,7 @@ static bool game_matches(const CodeMod *cm) {
         return id == cm->game_buildid;
     }
     char path[1024];
-    snprintf(path, sizeof path, "%s/exefs/main", rt_data_root());
+    snprintf(path, sizeof path, "%s/extracted/exefs/main", rt_data_root());  // (main.c boot: the game files in extracted/)
     FILE *f = fopen(path, "rb");
     if (!f || fread(h, 1, sizeof h, f) != sizeof h) {
         if (f) fclose(f);

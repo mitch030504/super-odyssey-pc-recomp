@@ -37,8 +37,8 @@ typedef struct {
     int n, child, fd;  // (child: a fork that runs one word, its jump reported through fd)
 } Dispatch;
 static Dispatch g_dispatch;
-// cpu.h: where the lifted code goes (a site's tail call). In the game it never returns (it musttail-calls the next
-// function); a test that runs a jump therefore runs it in a child process, which _exit()s here, at the end of the jump.
+// cpu.h: where the lifted code goes (a site's jump): it runs the guest function there and returns when it returns, as
+// a lifted blr does. Here it records where, and returns.
 void rt_dispatch(Cpu *c) {
     g_dispatch.pc = c->pc;
     g_dispatch.x30 = c->x[30];
@@ -201,9 +201,11 @@ static void one_word_flags(const char *text, uint32_t word, uint64_t flags_want)
     }
     memset(&g_dispatch, 0, sizeof g_dispatch);
     Cpu r = c;
-    int res = is_jump ? run_jump(&r, at) : codemod_site_test_exec(&r, CODE, at);
+    int res = codemod_site_test_exec(&r, CODE, at);
     int is_bl = (at & 0xFC000000u) == 0x94000000u || (at & 0xFFFFFC1Fu) == 0xD63F0000u;  // (BL / BLR: a link)
-    int ok = res == (is_jump ? 1 : 0);
+    int is_ret = (at & 0xFFFFFC1Fu) == 0xD65F0000u;
+    // (control left the lifted function: B / BR / RET give 1; a BL / BLR returns there and goes on: 0)
+    int ok = res == (is_jump && !is_bl ? 1 : 0);
     char why[256] = "";
     // (where it jumped: Unicorn runs the word at its own copy, TEST, so its pc is the same distance from the site's
     // address as the runtime's is from CODE - and a B or BR to code that isn't mapped (a register's pointer) is
@@ -211,9 +213,9 @@ static void one_word_flags(const char *text, uint32_t word, uint64_t flags_want)
     if (is_jump) {
         // (a RET goes to the value in its register - Unicorn's own run does not follow it: it ends at the next word -
         // so a RET's target is checked against the register it read, and a B / BR / BL / BLR's against Unicorn's pc)
-        int is_ret = (at & 0xFFFFFC1Fu) == 0xD65F0000u;
-        uint64_t want = (is_ret || is_br) ? IN_X[(at >> 5) & 31] : e.pc - TEST + CODE;
-        ok &= g_dispatch.n == 1 && g_dispatch.pc == want;
+        // (a RET dispatches nothing: the lifted function returns to its caller, x30)
+        uint64_t want = is_br ? IN_X[(at >> 5) & 31] : e.pc - TEST + CODE;
+        ok &= is_ret ? g_dispatch.n == 0 : g_dispatch.n == 1 && g_dispatch.pc == want;
     }
     else ok &= g_dispatch.n == 0;
     for (int i = 0; i < 30 && !is_jump; i++) {  // (a jump ran in a child: the parent's Cpu never saw it)
@@ -239,7 +241,7 @@ static void one_word_flags(const char *text, uint32_t word, uint64_t flags_want)
     }
     // (x30: a BL / BLR's own return address, A + 4 - the caller's throughout a B / BR / RET, as the ISA has it)
     if (is_bl) ok &= g_dispatch.x30 == CODE + 4;
-    if (is_jump && !is_bl) ok &= g_dispatch.x30 == IN_X[30];
+    if (is_jump && !is_bl && !is_ret) ok &= g_dispatch.x30 == IN_X[30];
     check(ok, "%-30s %s", text, why);
 }
 

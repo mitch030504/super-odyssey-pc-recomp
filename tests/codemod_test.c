@@ -207,7 +207,7 @@ int main(void) {
         static char root[400], exefs[900], mods[500], e1[1100], e2[1100], c1[1200], c2[1200], sub[1200];
         snprintf(root, sizeof root, "%s/two", g_out);
         mkdir_p(root);
-        snprintf(exefs, sizeof exefs, "%s/exefs", root);
+        snprintf(exefs, sizeof exefs, "%s/extracted/exefs", root);  // (the data root's extracted/, as main.c boots)
         game_files(exefs, true);
         snprintf(mods, sizeof mods, "%s/mods", root);
         snprintf(e1, sizeof e1, "%s/First/atmosphere/contents/0100000000010000/exefs", mods);
@@ -237,7 +237,7 @@ int main(void) {
     static char root[400], exefs[900];
     snprintf(root, sizeof root, "%s/data", g_out);
     mkdir_p(root);
-    snprintf(exefs, sizeof exefs, "%s/exefs", root);
+    snprintf(exefs, sizeof exefs, "%s/extracted/exefs", root);  // (the data root's extracted/, as main.c boots)
     game_files(exefs, true);
     check(chdir(root) == 0, "chdir %s (the app's data root)", root);
     codemod_test_set_root(root);

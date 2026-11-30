@@ -3,6 +3,7 @@
 // (runtime/ui/menu.mm menu_keyboard_run) asks for the text - typed directly with a keyboard, an on-screen keyboard
 // with a controller - while this (game) thread keeps re-presenting the last frame.
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../hle.h"
@@ -25,7 +26,21 @@ HLE_FUNC("_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE", swk
         initial[i] = ch < 0x80 ? (char)ch : '?';
     }
     char text[96];
-    int ok = menu_keyboard_run(initial, max_len, text, sizeof text);
+    // (scripted runs: ODYSSEY_SWKBD_TEXT="a;b;..." answers the keyboards in order, without showing one - e.g. a code
+    // mod's server address and port: "127.0.0.1;1027")
+    static const char *script;
+    static int script_init;
+    if (!script_init) { script_init = 1; script = getenv("ODYSSEY_SWKBD_TEXT"); }
+    int ok;
+    if (script && *script) {
+        const char *end = strchr(script, ';');
+        size_t len = end ? (size_t)(end - script) : strlen(script);
+        snprintf(text, sizeof text, "%.*s", (int)(len < sizeof text ? len : sizeof text - 1), script);
+        script = end ? end + 1 : script + len;
+        ok = 1;
+    } else {
+        ok = menu_keyboard_run(initial, max_len, text, sizeof text);
+    }
     if (!ok) snprintf(text, sizeof text, "%s", initial);  // cancelled: keep what was there
     LOG("[swkbd] name entry (max %d, initial \"%s\"): %s \"%s\"\n", max_len, initial, ok ? "entered" : "cancelled", text);
     if (ptr && size) {

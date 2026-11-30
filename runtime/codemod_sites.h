@@ -5,6 +5,7 @@
 // The game code library is built with -fvisibility=hidden and calls these by name; the runtime's is the app's own
 // library (-rdynamic), so these are found as they are.
 #pragma once
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct __attribute__((aligned(16))) Cpu Cpu;  // runtime/cpu.h: the guest's registers
@@ -24,6 +25,7 @@ int codemod_site_count(void) __attribute__((visibility("default")));  // (the lo
 uint64_t codemod_site_module_of(uint64_t addr) __attribute__((visibility("default")));  // 0: no site at addr
 // An entry site's lifted original (for the trampoline resolver, docs/SMOO-PLUS-PORT.md section 3); NULL: none there.
 GuestFn codemod_site_original(uint64_t addr) __attribute__((visibility("default")));
+bool codemod_site_orig_word(uint64_t addr, uint32_t *w);  // an entry site's original word (trampoline backups)
 
 // The word at an entry site that isn't the original's: run it (B imm26 as a tail call, or the far form LDR/BR/.quad).
 // The lifted code calls it only from the check's taken branch (tools/gen.py Sites.wrap_entry) and returns after it.

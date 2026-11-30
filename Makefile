@@ -39,11 +39,11 @@ GENFLAGS := -O1 -fno-strict-aliasing -Wno-return-type -Wno-unused-label -fvisibi
 
 # The game code (made by `make gen` from your own game files) is its own library next to the app (runtime/gamelib.h);
 # the app itself holds none of it
-GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/subsdk0/*.c) $(wildcard $(GEN)/sdk/*.c)
+GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/subsdk0/*.c) $(wildcard $(GEN)/subsdk4/*.c) $(wildcard $(GEN)/sdk/*.c)
 GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/obj/tools/gamelib_entry.o
 # the modules made by `make gen`, in load order: their tables go into the library (tools/gamelib_entry.c). A code mod's
 # subsdk4 is between subsdk0 and sdk (runtime/codemod.h; loader.c's order)
-GEN_MODS := $(foreach m,main subsdk0 sdk,$(if $(wildcard $(GEN)/$(m)/*.c),$(m)))
+GEN_MODS := $(foreach m,main subsdk0 subsdk4 sdk,$(if $(wildcard $(GEN)/$(m)/*.c),$(m)))
 
 # Code mods (runtime/codemod.h): `make gen CODEMOD=<the mod's exefs/subsdk4> SITES=<its manifest>` generates the mod's code
 # too - subsdk4 at its base between subsdk0 and sdk (from the NSOs' headers: tools/codemod_base.py, runtime/codemod.c's
@@ -346,6 +346,37 @@ test-codemod-sites: $(CODEMOD_SITES_TEST) tools/test_codemod_sites_gen.sh tools/
 else
 test-codemod-sites: $(CODEMOD_SITES_TEST)
 	$(CODEMOD_SITES_TEST)
+endif
+
+# A code mod's OS edges (runtime/rtld.c's module list and nodes, runtime/platform/linux.c's shared pages and their RW
+# aliases, runtime/kernel.c's GetInfo 65001 and svc 0x74/0x75, runtime/dispatch.c's trampoline resolver:
+# docs/SMOO-PLUS-PORT.md, section 3). tests/codemod_os_test.c runs them on real NSOs, read-only - the release's
+# subsdk4 (SMOO_RELEASE, or CODEMOD_RELEASE in the environment) and exefs/{main,sdk} of a game (CODEGAME, default
+# extracted/; without one, the checks that need it say so and skip) - the nodes against LibHakkun's own offsets
+# (tests/codemod_os_ro_proof.c's aarch64 static_asserts, compiled first), sdk's "nvnBootstrapLoader" through its DT_HASH,
+# a write through an alias seen at the original and back, and svc 0x74/0x75 with every module's aliases. No game run.
+CODEMOD_OS_TEST := $(B)/test_codemod_os$(if $(filter windows,$(PLATFORM)),.exe)
+CODEGAME ?= extracted
+# (rtld.c, the kernel and the platform compiled in: the console is the test's, and without a frame pointer, so FATAL's
+# rt_fatal_trace ends the check there. -lSDL3: platform/linux.c's error window.)
+$(CODEMOD_OS_TEST): tests/codemod_os_test.c runtime/rtld.c runtime/dispatch.c runtime/codemod_sites.c \
+		runtime/platform/$(PLATFORM).c runtime/kernel.c runtime/cpu.h runtime/kernel.h runtime/rt.h \
+		runtime/platform.h runtime/hle.h runtime/codemod.h runtime/gamelib.h tests/codemod_os_ro_proof.c
+	@mkdir -p $(dir $@)
+	clang --target=aarch64-none-elf -fsyntax-only -std=c11 tests/codemod_os_ro_proof.c
+	$(CC) -O2 -g -fno-strict-aliasing -fomit-frame-pointer -Wall -Wno-unused-function -Wno-format -DRTLD_TEST -Iruntime $(OSFLAGS) \
+		-o $@ tests/codemod_os_test.c tests/codemod_os_words.c runtime/rtld.c runtime/dispatch.c runtime/codemod_sites.c \
+		runtime/platform/$(PLATFORM).c runtime/kernel.c -lpthread $(if $(filter linux,$(PLATFORM)),-lSDL3)
+
+# Linux: the real thing (shared pages, mremap aliases). Elsewhere: the parts that are the same everywhere.
+ifeq ($(PLATFORM),linux)
+.PHONY: test-codemod-os
+test-codemod-os: $(CODEMOD_OS_TEST)
+	CODEMOD_RELEASE="$${CODEMOD_RELEASE:-$(SMOO_RELEASE)}" CODEGAME="$${CODEGAME:-$(CODEGAME)}" $(CODEMOD_OS_TEST)
+else
+.PHONY: test-codemod-os
+test-codemod-os:
+	@echo "test-codemod-os: Linux only (platform/linux.c's shared pages and aliases)"; exit 2
 endif
 
 # Code mods (runtime/codemod.h): tests/codemod_test.c finds a mod's folder in mods/ in both layouts, matches its sha256 to

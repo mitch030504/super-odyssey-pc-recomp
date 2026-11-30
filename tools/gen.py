@@ -67,6 +67,8 @@ class Module:
         self.mu = None
         self.sites = None  # Sites (--sites): the code mod's live sites in this module
         self.mid_sites = {}  # (its mid sites, for scan)
+        self.br_all = False  # (--br-all)
+        self.hle_dyn = {}    # (a code mod's sdk: address -> the HLE_FUNC name its body calls)
 
     def in_text(self, a):
         return self.lo <= a < self.hi and a % 4 == 0
@@ -355,8 +357,19 @@ class Module:
                 if self.in_text(ins.target):
                     ext.add(ins.target)
             elif ins.kind == 'br':
-                jt = self.jump_table(a, entry, end)
-                if jt and not all(here(t) for t in jt):
+                jt = None if self.br_all else self.jump_table(a, entry, end)
+                if self.br_all:
+                    # (--br-all, a code mod's clang-built module: every br may reach any instruction of its function, and
+                    # anything else through rt_dispatch. A table's targets anywhere in the text become entries - clang's
+                    # compressed tables jump from an ADR'd base the discovery split off as a function of its own)
+                    for t in self.jump_table(a, entry, self.hi) or ():
+                        if here(t):
+                            labels.add(t)
+                        elif self.in_text(t):
+                            ext.add(t)
+                    tables[a] = 'all'
+                    self.stats['br_all_labels'] += 1
+                elif jt and not all(here(t) for t in jt):
                     tables[a] = 'all'  # (a target past the mid site: any instruction of this front is a label)
                     self.stats['br_all_labels'] += 1
                 elif jt:
@@ -404,10 +417,17 @@ class Module:
         # (a mid site at the entry: it wraps f_X_original too, see Sites.wrap_entry, as the instruction is in the body)
         mid = {a: s for a, s in (sites.mid if sites else {}).items() if entry <= a < end}
         out = [f'void {fname(entry)}(Cpu *c) {{']
-        if entry in hle and entry not in (sites.entry if sites else {}):
+        if entry in hle:
             out.append(f'    {sanitize(hle[entry])}(c);')
             out.append('}')
-            return out
+            # (a code mod's entry site on an HLE body: the check wraps the host call - its original - too)
+            return sites.wrap_entry(entry, out) if sites and entry in sites.entry else out
+        if entry in self.hle_dyn:  # (a code mod's sdk: the runtime's implementation by name, looked up once)
+            out.append('    static void (*f)(Cpu *);')
+            out.append(f'    if (!f) {{ extern void (*hle_lookup_impl(const char *))(Cpu *); f = hle_lookup_impl("{self.hle_dyn[entry]}"); }}')
+            out.append('    f(c);')
+            out.append('}')
+            return sites.wrap_entry(entry, out) if sites and entry in sites.entry else out
         out.append(f'    FN_ENTER({hx(entry)});')
         batch = []
         refs = set()
@@ -760,11 +780,13 @@ def main():
     ap.add_argument('--limit', type=int, default=0)
     ap.add_argument('--simd', choices=('asm', 'c'),
                     default='asm' if platform.machine().lower() in ('arm64', 'aarch64') else 'c')
+    ap.add_argument('--br-all', action='store_true')  # every br: any instruction of its function (a code mod's module)
     ap.add_argument('--sites')  # a code mod's manifest: this module's live sites (data/mods/smoo-plus/*.json)
     args = ap.parse_args()
 
     t0 = time.time()
     m = Module(args.name, args.nso, args.base, args.simd)
+    m.br_all = args.br_all
     if args.sites:
         m.sites = Sites(m, args.sites)
         m.sites.report(lambda line: print(line, file=sys.stderr))
@@ -786,6 +808,25 @@ def main():
         for addr, name in HLE_BY_BUILD.get(m.build, {}).items():
             if name in want:
                 hle[addr] = name
+    # A code mod's sdk: every function the runtime implements by name (HLE_FUNC, runtime/**/*.c) gets the host's
+    # implementation as its body too. The game's imports of them are bound to the host at load (runtime/loader.c), but a
+    # code mod finds the SDK's functions itself (LibHakkun's symbol database) and calls their bodies - nn::nifm's, NVN's
+    # bootstrap, swkbd's - which would run the console's code against services the runtime only stubs.
+    if m.sites and args.name == 'sdk':
+        names = set()
+        rt = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runtime')
+        for root, _, files in os.walk(rt):
+            for f in files:
+                if f.endswith('.c'):
+                    names.update(re.findall(r'HLE_FUNC\("([^"]+)"', open(os.path.join(root, f), errors='replace').read()))
+        # (only the families a code mod calls that the SDK's own start-up doesn't: nifm's network state, swkbd's
+        # keyboard, NVN's bootstrap - replacing every HLE_FUNC body hangs the SDK's init in its own internal calls)
+        mod_calls = ('_ZN2nn4nifm', '_ZN2nn5swkbd', 'nvnBootstrapLoader', 'nvnDeviceGetProcAddress')
+        for name, info, shndx, value, size in m.nso.syms:
+            if shndx and name in names and name.startswith(mod_calls) and args.base + value not in hle:
+                m.hle_dyn[args.base + value] = name
+        print(f'{args.name}: {len(m.hle_dyn)} functions the runtime implements by name: their bodies call it',
+              file=sys.stderr)
 
     # Partition text into functions; any branch/call target outside its function becomes a new
     # boundary (splitting the containing function) until a fixpoint is reached.
@@ -798,13 +839,26 @@ def main():
     # Code addresses materialized in registers (callbacks, vtables built at runtime): ADR, or
     # ADRP followed shortly by ADD on the same register.
     adrp_regs = {}
+
+    def jump_table_base(i, rd):
+        """--br-all (a clang-built code mod): the ADR'd register is a jump table's base - added to a scaled index and
+        branched to (adr xB, base; ldrb wI, [table, idx]; add xB, xB, xI, lsl #2; br xB). Its targets are inside the
+        function, which must not be split there."""
+        for k in range(i + 1, min(i + 8, len(m.words))):
+            w2 = m.words[k]
+            if ((w2 & 0xFF200000) == 0x8B000000 or (w2 & 0xFFE00000) == 0x8B200000) and ((w2 >> 5) & 31) == rd:
+                rdd = w2 & 31
+                return any((m.words[j] & 0xFFFFFC1F) == 0xD61F0000 and ((m.words[j] >> 5) & 31) == rdd
+                           for j in range(k + 1, min(k + 4, len(m.words))))
+        return False
+
     for i, w in enumerate(m.words):
         pc = m.lo + i * 4
         if (w & 0x9F000000) == 0x10000000:  # ADR
             imm = ((w >> 5) & 0x7FFFF) << 2 | ((w >> 29) & 3)
             if imm & (1 << 20):
                 imm -= 1 << 21
-            if m.in_text(pc + imm):
+            if m.in_text(pc + imm) and not (m.br_all and jump_table_base(i, w & 31)):
                 start_set.add(pc + imm)
         elif (w & 0x9F000000) == 0x90000000:  # ADRP
             imm = ((w >> 5) & 0x7FFFF) << 2 | ((w >> 29) & 3)

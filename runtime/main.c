@@ -55,6 +55,17 @@ static void rtld_init_main(Cpu *c) {
     Module *sub = loader_module("subsdk0");
     if (sub) module_init(c, sub);
     Module *mod = loader_module("subsdk4");
+    if (mod) {
+        // rtld's list and the modules' RW aliases, as rtld builds them before it starts a module: LibHakkun's
+        // initModuleList (the mod's first line) needs them (runtime/rtld.c). Without them the mod's init would abort
+        // (HK_ABORT_UNLESS): the game runs without it.
+        char why[400];
+        if (!rtld_build(why, sizeof why)) {
+            LOG("[codemod] %s doesn't run this boot: %s", codemod_state()->mod ? codemod_state()->mod->name : "the code mod",
+                why);
+            mod = NULL;
+        }
+    }
     if (mod) module_init(c, mod);
     module_init(c, loader_module("main"));
 }
@@ -62,11 +73,11 @@ static void rtld_init_main(Cpu *c) {
 // Claim the guest address range before anything else can map there. The host allocator places
 // regions at random addresses in the same window; on a collision, re-exec for a fresh layout.
 __attribute__((constructor(101))) static void reserve_guest_space(void) {
-    if (plat_reserve_guest(GUEST_LO, GUEST_HI)) return;
+    if (plat_reserve_guest(GUEST_RESERVE_LO, GUEST_HI)) return;
     const char *tries = getenv("ODYSSEY_REEXEC");
     int n = tries ? atoi(tries) : 0;
     if (n >= 20) {
-        fprintf(stderr, "FATAL: guest address range %llx-%llx is not free\n", GUEST_LO, GUEST_HI);
+        fprintf(stderr, "FATAL: guest address range %llx-%llx is not free\n", GUEST_RESERVE_LO, GUEST_HI);
         exit(1);
     }
     char buf[16];
@@ -164,12 +175,21 @@ static void boot(const char *root) {
     // library (odyssey_game-<its hash>.<ext>, runtime/codemod.h) is a developer build - `make gen CODEMOD=<the mod's
     // subsdk4> SITES=<its manifest>` and `make codemod-libs` (README) - not something the game builds for the player yet.
     // Without that library there is no subsdk4 either: the mod's hooks aren't in the game code this run.
+#ifndef __linux__
+    // (a code mod needs shared pages for LibHakkun's RW aliases: platform/linux.c only so far)
+    if (codemod_state()->mod) {
+        LOG("[codemod] %s: code mods run on Linux only for now: running without the mod\n", codemod_state()->mod->name);
+        codemod_off();
+    }
+#endif
     if (!gamelib_is_modded() && codemod_state()->mod) {
         LOG("[codemod] %s's game code isn't built (dev: make gen CODEMOD=<path> SITES=<manifest> && make codemod-libs): "
             "running without the mod\n", codemod_state()->mod->name);
         codemod_off();
     }
     loader_load(exefs);  // (subsdk4 after its base was checked: a mod that can't run is left out, with why in the log)
+    // A code mod's text as loaded, for its trampolines' backups (runtime/dispatch.c: rt_tramp_init). Nothing without one.
+    if (loader_module("subsdk4")) rt_tramp_init();
     { extern void settings_load(void); settings_load(); }
     kernel_init();
     dispatch_init();

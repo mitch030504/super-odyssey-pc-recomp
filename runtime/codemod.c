@@ -126,7 +126,7 @@ void codemod_scan(void) {
     memset(&g_state, 0, sizeof g_state);  // (again after an in-place reboot: nothing found before)
     if (!mods_codemod_scan(&g_state) || !g_state.mod) return;
     char exefs[1024];
-    snprintf(exefs, sizeof exefs, "%s/exefs", rt_data_root());
+    snprintf(exefs, sizeof exefs, "%s/extracted/exefs", rt_data_root());  // (main.c boot: the game files in extracted/)
     // codemod_modules_end gives where main's image ends and where subsdk0's does (0: no subsdk0): subsdk4_base's inputs
     // (codemod.h)
     uint64_t main_end = 0, subsdk0_end = 0;

@@ -4,11 +4,12 @@
 #include <string.h>
 
 #include "codemod.h"
+#include "codemod_sites.h"  // (a code mod's entry sites: an import it hooks goes through its site)
 #include "rt.h"
 #include "romfs_read.h"
 #include "odyssey_v141.h"
 
-Module g_modules[4];
+Module g_modules[5];
 int g_nmodules;
 Game g_game;
 
@@ -111,7 +112,37 @@ bool nso_visit_segments(const char *path, RomfsFileVisitor visit, void *arg) {
     return ok;
 }
 
+// A code mod's rtld image (rtld.c): loaded as data, never run, and not one of g_modules (dispatch_init needs game code for
+// each of those). One, the boot's.
+static struct { const char *name, *path; uint64_t base; } g_extra_module;
+
+void loader_add_module(const char *name, const char *path, uint64_t base) {
+    g_extra_module.name = name;
+    g_extra_module.path = path;
+    g_extra_module.base = base;
+}
+
+// A code mod's rtld image (rt.h RTLD_BASE): loaded as data, never run, and not one of g_modules (dispatch_init needs game
+// code for each of those). One, the boot's.
+typedef struct {
+    bool loaded;
+    uint64_t base, size, text_off, text_size, ro_off, ro_size, data_off, data_size;
+} LoadedImage;
+static LoadedImage g_rtld;
+bool loader_rtld_image(uint64_t *base, uint64_t *size, uint64_t *text_off, uint64_t *text_size, uint64_t *ro_off,
+                       uint64_t *ro_size, uint64_t *data_off, uint64_t *data_size) {
+    if (!g_rtld.loaded) return false;
+    *base = g_rtld.base, *size = g_rtld.size, *text_off = g_rtld.text_off, *text_size = g_rtld.text_size;
+    *ro_off = g_rtld.ro_off, *ro_size = g_rtld.ro_size, *data_off = g_rtld.data_off, *data_size = g_rtld.data_size;
+    return true;
+}
+static void load_nso_image(Module *m, const char *path, uint64_t base, bool codemod_pages);
+
 static void load_nso(Module *m, const char *path, uint64_t base) {
+    load_nso_image(m, path, base, m->codemod);
+}
+
+static void load_nso_image(Module *m, const char *path, uint64_t base, bool codemod_pages) {
     size_t len;
     uint8_t *raw = read_file(path, &len);
     if (!raw || memcmp(raw, "NSO0", 4)) FATAL("cannot load %s\n", path);
@@ -121,6 +152,9 @@ static void load_nso(Module *m, const char *path, uint64_t base) {
     uint32_t bss = *(uint32_t *)(raw + 0x3C);
     uint64_t size = (seg[2][1] + seg[2][2] + bss + 0x3FFF) & ~0x3FFFull;
     plat_commit(base, size);  // inside the guest window: zero-filled, read/write
+    // A code mod (rtld.c): the image is shared memory, so LibHakkun's RW aliases (svc 0x74) are the same pages
+    (void)codemod_pages;
+    if (rtld_on() && !plat_share(base, size)) FATAL("%s: its pages can't be shared for the code mod's aliases\n", path);
     for (int i = 0; i < 3; i++) {
         uint32_t csize = *(uint32_t *)(raw + 0x60 + i * 4);
         uint8_t *dst = (uint8_t *)base + seg[i][1];
@@ -157,6 +191,30 @@ static void load_nso(Module *m, const char *path, uint64_t base) {
         }
     }
     LOG("loaded %-7s at %llx size %llx syms %llu\n", m->name, base, size, m->nsyms);
+}
+
+// rtld (a code mod's, rt.h RTLD_BASE): its image as data - no relocations (it resolves its own symbols; it is not run),
+// no g_modules entry. Its pages are outside the window, so it is committed as host memory there.
+static Module g_rtld_module;  // (rtld.c's list holds it; not one of g_modules: it has no game code)
+Module *loader_rtld_module(void) { return g_rtld.loaded ? &g_rtld_module : NULL; }
+static void load_rtld(const char *path, uint64_t base) {
+    Module m;
+    memset(&m, 0, sizeof m);
+    m.name = "rtld";
+    uint64_t size = nso_size(path);
+    if (!size) return;
+    if (base + size > GUEST_LO) {
+        LOG("[rtld] %s: its slot %#llx+%#llx is past the window's start\n", path, (unsigned long long)base,
+            (unsigned long long)size);
+        return;
+    }
+    // (the rtld slot is in the host reservation, below the guest's view: load_nso_image shares and fills it)
+    load_nso_image(&m, path, base, false);
+    m.base = base;
+    free((void *)m.file);
+    m.file = NULL;
+    g_rtld_module = m;
+    g_rtld = (LoadedImage){true, base, size, m.text_off, m.text_size, m.ro_off, m.ro_size, m.data_off, m.data_size};
 }
 
 static uint64_t module_base(const char *name) {
@@ -292,7 +350,7 @@ const char *loader_symbol_at(uint64_t addr, uint64_t *offset) {
 // An address in a module of this boot is that module's storage (what fills it, a module's init, runs after the mod's
 // relocation: main.c's order); nothing runs a FATAL for a wrong one (the player gets the game without the mod, loader_load).
 typedef struct { const char *name; uint64_t addr; } HostData;
-static HostData g_host_data[16];  // (loader_set_host_data; empty until someone fills it)
+static HostData g_host_data[16];  // (loader_set_host_data; empty until someone fills it: runtime/rtld.c's is one)
 static int g_nhost_data;
 
 bool loader_set_host_data(const char *name, uint64_t addr) {
@@ -364,13 +422,15 @@ static uint64_t resolve(Module *m, uint32_t symidx) {
     bool object = (s->info & 0xF) == 1;
     HostFn impl = hle_lookup_impl(name);
     if (impl) {
+        // (a code mod's entry site there - the mod hooks the SDK's own function: the import goes through the site's live
+        // check, whose original body is this host implementation (tools/gen.py). Without a code mod: no sites, as before.)
+        uint64_t real = codemod_site_count() ? loader_find_symbol(name) : 0;
+        if (real && codemod_site_original(real)) return real;
         uint64_t a = hle_register(name, impl);  // host implementation wins over the guest SDK's
-        if (m->codemod) log_import(m, name, object, "host", a);
         return a;
     }
     uint64_t a = loader_find_symbol(name);
     if (a) {
-        if (m->codemod) log_import(m, name, object, "game", a);
         return a;
     }
     if ((s->info >> 4) == 2) return 0;  // weak undefined
@@ -482,20 +542,38 @@ void loader_load(const char *exefs) {
         }
     }
     if (!subsdk4 && cm->mod && cm->why[0]) LOG("[codemod] %s can't be loaded: %s", cm->mod->name, cm->why);
+    // rtld, for a code mod's module list (rtld.c: a data image below the window, at the list's index 0): before the game's.
+    g_extra_module.name = g_extra_module.path = NULL;
+    rtld_prepare(exefs, subsdk4);
+    if (subsdk4) loader_add_module("rtld", rtld_image_path(), RTLD_BASE);
+    g_rtld.loaded = false;  // (none loaded this boot)
+    if (g_extra_module.name && g_extra_module.path) {
+        FILE *f = fopen(g_extra_module.path, "rb");
+        if (f) {
+            fclose(f);
+            load_rtld(g_extra_module.path, g_extra_module.base);
+        } else {
+            LOG("[rtld] %s: missing\n", g_extra_module.path);
+        }
+        g_extra_module.name = g_extra_module.path = NULL;
+    }
     for (int i = 0; i < n; i++) {
         if (order[i].codemod && !subsdk4) continue;  // (one that doesn't fit: left out, above)
+        Module *m = &g_modules[g_nmodules];  // (first: its file, and the code mod's own pages of its image, before it loads)
+        m->name = order[i].name;             // (nothing else: the last boot's flags aren't this one's)
+        m->codemod = order[i].codemod;
         if (order[i].file) snprintf(path, sizeof path, "%s", order[i].file);
         else snprintf(path, sizeof path, "%s/%s", exefs, order[i].name);
         FILE *f = fopen(path, "rb");
         if (f) fclose(f);
         else if (order[i].optional) continue;
-        Module *m = &g_modules[g_nmodules++];
-        m->name = order[i].name;
+        g_nmodules++;
         free((void *)m->file), m->file = strdup(path);  // (after a reboot: the last one's)
-        m->codemod = order[i].codemod;
         load_nso(m, path, order[i].base);
     }
     g_game = detect_game(&g_modules[0]);
     build_symbol_index();
     for (int i = 0; i < g_nmodules; i++) relocate(&g_modules[i]);
+    // The mod's g_pAutoLoadList, after the relocation that bound its references (rtld.c): the list, before any of it runs.
+    if (!rtld_register_host_data()) rtld_reset();
 }
