@@ -5,8 +5,9 @@
     python3 tools/mod_sites.py --src <dir> [--release <name>] --report   also print the undefined-call report
 
 --release selects the RELEASES entry (default 0.6.0-pre, so the old command line still works) and --out defaults to
-data/mods/smoo-plus/<release>.json. The checked-in manifests are data/mods/smoo-plus/0.6.0-pre.json (game 1.0.0)
-and data/mods/smoo-plus/SR-1.0.0.json; tools/test_mod_sites.py checks them.
+data/mods/smoo-plus/<release>.json. The checked-in manifests are data/mods/smoo-plus/0.6.0-pre.json (game 1.0.0),
+data/mods/smoo-plus/SR-1.0.0.json and data/mods/smoo-plus/SR-1.0.0-recomp.json (our fork's build of the same release);
+tools/test_mod_sites.py checks them.
 
 SMOO-Plus is a LibHakkun module (subsdk4). When the mod boots, its hkMain installs hooks: LibHakkun maps the game
 module over an RW alias (svcMapProcessMemory 0x74) and writes instructions into its .text through
@@ -17,7 +18,7 @@ symbol names and module offsets for the game versions the mod supports, resolved
 has the game's NSO and symbol table. No game bytes are in the repo.
 
 FORMAT (one JSON object; deterministic, the same tree always gives the same file):
-  mod, release            "SMOO-Plus", the RELEASES key ("0.6.0-pre", "SR-1.0.0")
+  mod, release            "SMOO-Plus", the RELEASES key ("0.6.0-pre", "SR-1.0.0", "SR-1.0.0-recomp")
   commit                  the release source commit the manifest was made from
   subsdk4_sha256          sha256 of the release's subsdk4 (how the recomp recognises the mod)
   game {version, main_build}
@@ -1066,6 +1067,22 @@ SR_NOTES = (
     'ORDER: sites sorted by module ("main", "sdk"), then target (symbol+addend; raw offsets last), then kind, '
     'write and source: the file is deterministic.')
 
+# Our SMOO-Plus fork's build of SR-1.0.0 (branch sr-1.0.0-recomp): the official tag plus SpeedbootLoad's NULL check
+# (the first-boot crash) and CI-only changes. Its LibHakkun is the SR pin plus MapUtil.cpp's 64 KB-congruent alias
+# address (the recomp's Windows alias mapping), so its hook and backup sources are the official pin's: the notes are
+# SR's, with the two commits this build's tree really is. Verified: mod_sites.py on the fork tree gives SR-1.0.0's
+# sites byte for byte (same targets, words, kinds and sources).
+SR_RECOMP_SOURCE = ('Read from the mod\'s SR-1.0.0 source at 5d625adbb820579a2588f90c277ed09c0e880b5a and its pinned '
+                    'LibHakkun (sys @ 6c232a22bc6ae7c0f184121f248b4a94356a4598; sys/addons at the release).')
+SR_RECOMP_NOTES = SR_NOTES.replace(
+    SR_RECOMP_SOURCE,
+    'Read from our SMOO-Plus fork\'s SR-1.0.0 source at 380f69d16f41f74ca56557f83888291f66865244 (the official tag '
+    '5d625adbb820579a2588f90c277ed09c0e880b5a plus SpeedbootLoad\'s NULL check and CI changes) and its LibHakkun '
+    '(sys @ ee22cec1a5cbd243ff704209a5ea7d8fe5ce1257 = 6c232a22 plus MapUtil.cpp\'s 64 KB-congruent alias address; '
+    'sys/addons at the release). Its hook and backup sources are the official pin\'s, so the write model is '
+    'SR-1.0.0\'s.')
+assert SR_RECOMP_NOTES != SR_NOTES, 'SR_NOTES changed: update SR_RECOMP_NOTES\' source sentence'
+
 # One entry per release, keyed by the name --release takes. Everything that differs between releases lives here:
 # the source commit and subsdk4 identity, the LibHakkun pin, the hook/backup word counts, the two cited texts, the
 # game version key/name and any hook variables the scanner has to be told about. hook_syntax is 'legacy' for
@@ -1098,6 +1115,24 @@ RELEASES = {
         'backup_words': 5,
         'trampoline': SR_TRAMPOLINE,
         'notes': SR_NOTES,
+        'game_version_key': '100',
+        'game_version': '1.0.0',
+        'mod_variables': {},
+        'hook_syntax': 'static',
+        'replace_void_writes_ret': False,
+    },
+    # Our fork's build (same release, same sites): the official tag plus the first-boot fix, and LibHakkun 6c232a22 plus
+    # the MapUtil change. Its subsdk4 is its own binary (fe0c76d5...), so it is a release of its own here.
+    'SR-1.0.0-recomp': {
+        'release': 'SR-1.0.0-recomp',
+        'commit': '380f69d16f41f74ca56557f83888291f66865244',
+        'subsdk4_sha256': 'fe0c76d5cf54263e29f0d961a0afdd39735469fd60b25e15b83c0d452d49b59f',
+        'libhakkun': 'LibHakkun @ ee22cec1a5cbd243ff704209a5ea7d8fe5ce1257 (its sys/): 6c232a22 plus MapUtil.cpp\'s '
+                     '64 KB-congruent alias address, config/config.cmake TRAMPOLINE_LEVEL 1',
+        'hook_words': 1,
+        'backup_words': 5,
+        'trampoline': SR_TRAMPOLINE,
+        'notes': SR_RECOMP_NOTES,
         'game_version_key': '100',
         'game_version': '1.0.0',
         'mod_variables': {},

@@ -100,12 +100,16 @@ EXPECTED = {
          {'symbol': '_ZN10BootLayoutC1ERKN2al14LayoutInitInfoE'}, 'trampoline', 1),
     ],
 }
+# The recomp fork builds the same SR-1.0.0 source (its changes add and move no site: tools/mod_sites.py's site list for
+# the fork tree is the official manifest's, byte for byte), so it is checked against SR-1.0.0's table too.
+EXPECTED['SR-1.0.0-recomp'] = EXPECTED['SR-1.0.0']
 
 # Sites whose "when" must not be "always" (installed at run time, inside another hook).
 CONDITIONAL = {
     '0.6.0-pre': {'src/main.cpp:102'},
     'SR-1.0.0': {'src/hooks/initHooks.cpp:38'},
 }
+CONDITIONAL['SR-1.0.0-recomp'] = CONDITIONAL['SR-1.0.0']
 
 
 class Checker:

@@ -213,13 +213,24 @@ The bug is in the mod's source (SR's `getStageName` dropped 0.6.0-pre's NULL che
 it), so a Switch likely crashes the same way.
 
 **Worked around (2026-11-30):** gen.py wraps SR's import stub for `getNextStageName` (subsdk4 + 0x8cdc0,
-`tools/odyssey_patches.py` ORIGINAL_WRAPPERS_REL_BY_BUILD, key `sdk910d1`) with `runtime/hle/smoo_fixes.c`: at the
-loading screen's two calls only (return addresses + 0x1fc70 / + 0x1fed4) a NULL answer becomes an empty string, which
-the mod already treats as "fall back to the current stage" (0.6.0-pre's behaviour). The mod's third caller
-(`HakoniwaSequenceSpeedboot::exeLoadStage`) checks NULL itself and still gets it. Verified: a data root with no save
+`tools/odyssey_patches.py` ORIGINAL_WRAPPERS_REL_BY_BUILD, key `sha256:552e8cb3`: the official `subsdk4`'s file hash)
+with `runtime/hle/smoo_fixes.c`: at the loading screen's two calls only (return addresses + 0x1fc70 / + 0x1fed4) a NULL
+answer becomes an empty string, which the mod already treats as "fall back to the current stage" (0.6.0-pre's
+behaviour). The mod's third caller (`HakoniwaSequenceSpeedboot::exeLoadStage`) checks NULL itself and still gets it.
+Verified: a data root with no save
 boots through the loading screen (100%) to the new game's "Start / Start in Assist Mode" page, connected to the local
 server; the log says `[codemod] SMOO-Plus SR-1.0.0: the loading screen asked for the next stage of a save with none`.
 Vanilla generation byte-identical (`check_vanilla.sh` 0). Needs a regenerated subsdk4 (`make codemod ...`).
+
+**Our fork's build (`SR-1.0.0-recomp`, 2026-11-30):** the same release from our SMOO-Plus fork
+(github.com/mitch030504/SMOO-Plus, branch `sr-1.0.0-recomp`, 380f69d = the official tag 5d625adb + SpeedbootLoad's NULL
+check and CI changes; its LibHakkun submodule ee22cec1 = 6c232a22 + `MapUtil.cpp`'s 64 KB-congruent alias address). The
+crash is fixed in its source, so it needs no runtime workaround. Its own `subsdk4` (sha256 `fe0c76d5...`) is a known
+code mod beside the official one, "SMOO-Plus SR-1.0.0 (recomp fork)", with manifest
+`data/mods/smoo-plus/SR-1.0.0-recomp.json` (`tools/mod_sites.py --release SR-1.0.0-recomp`): 39 sites, the same list as
+the official manifest's. The first-boot wrapper above is keyed by the module file's sha256 prefix
+(`sha256:552e8cb3`, the official `subsdk4`), not by gen.py's `sdk910d1` build name, so it cannot apply to this build or
+another binary with that embedded SDK version.
 
 **Also seen:** a client still doing its one-time shader preparation (a fresh data root) ignored `timeout`'s SIGTERM and
 played on; a second SIGTERM ended it. Warm the cache (one run) before timed multi-client tests.

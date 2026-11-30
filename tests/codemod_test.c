@@ -333,6 +333,7 @@ int main(void) {
         static const struct { const char *name, *sha8; } RELEASES[] = {
             {"SMOO-Plus 0.6.0-pre", "03065ed4"},
             {"SMOO-Plus SR-1.0.0", "552e8cb3"},
+            {"SMOO-Plus SR-1.0.0 (recomp fork)", "fe0c76d5"},
         };
         const char *expect_name = getenv("CODEMOD_EXPECT");
         if (!expect_name || !*expect_name) expect_name = "SMOO-Plus 0.6.0-pre";

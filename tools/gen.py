@@ -10,6 +10,7 @@ has there. Without it the output is exactly what it was.
 """
 import argparse
 import bisect
+import hashlib
 import json
 import os
 import platform
@@ -60,6 +61,11 @@ class Module:
         # are lifted unpatched)
         # (clang/LLD builds may leave the build id all zeros: the embedded SDK version (~0x130000) then says who it is)
         self.build = n.build_id[:16] or f'sdk{n.sdk_version:x}'
+        # The module file's sha256: a code mod's module is identified by this, not by the embedded SDK version its build
+        # name is (two clang builds with the same SDK version are not one binary: tools/odyssey_patches.py
+        # ORIGINAL_WRAPPERS_REL_BY_BUILD, 'sha256:<the first 8 hex digits>').
+        with open(path, 'rb') as f:
+            self.sha256 = hashlib.sha256(f.read()).hexdigest()
         self.patches = PATCHES_BY_BUILD.get(self.build, {})
         print(f'{name}: build {self.build}, Odyssey patches {"on" if self.patches else "off"}', file=sys.stderr)
         self.cache = {}
@@ -529,7 +535,7 @@ class Module:
         out.append('}')
         self._refs = refs
         wrapper = (ORIGINAL_WRAPPERS_BY_BUILD.get(self.build, {}).get(entry) or
-                   ORIGINAL_WRAPPERS_REL_BY_BUILD.get(self.build, {}).get(entry - self.base))
+                   ORIGINAL_WRAPPERS_REL_BY_BUILD.get(f'sha256:{self.sha256[:8]}', {}).get(entry - self.base))
         if wrapper:
             out = wrap_original(entry, out, wrapper)
         if sites and entry in sites.entry:
