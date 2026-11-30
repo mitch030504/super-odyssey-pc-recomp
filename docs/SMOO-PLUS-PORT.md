@@ -266,12 +266,35 @@ for addrinfo). Before, `piplup.smoo.it` (87.106.63.108) was dialled as 108.63.10
 **Windows code mods** (f9fa948, runtime/platform/windows_mem.c): with a known code mod on (codemod_peek, before the
 reservation), the guest window is 64 KB placeholders; module images are pagefile sections, an RW alias is a second view
 (MapViewOfFile3) where the alias address is congruent to the source modulo 64 KB - the LibHakkun fork's builds only. The
-official builds' aliases aren't congruent: before this change the app died at boot on such a mod; now it is refused
-before the reservation (the game runs vanilla, the menu and the log say why, and the mod's library is not built; the
-recomp fork's build of the same release runs). `make test-win-alias WINE=<Proton-GE wine>`: 27 checks under Wine 11. Not
-yet seen on real Windows; the app's run under Proton is the next step.
+official builds' aliases aren't congruent: under Proton the official SR-1.0.0 killed the app at boot (`FATAL: svc 0x74:
+no alias of 0x6fff000000+0x2000 at 0x708142f000`); since e4d03f2 it is refused before the reservation (MOD_CODE_NEEDS_OS:
+the game runs vanilla, the menu and the log say why, and the mod's library is not built; the recomp fork's build of the
+same release runs). `make test-win-alias WINE=<Proton-GE wine>`: 27 checks under Wine 11. Not yet seen on real Windows.
 
-**Testing the Windows build under Proton-GE:** `~/sopr-test-win/run.sh <app dir> [args]` (prefix `~/sopr-test-win/pfx`,
-data root `Z:\home\mitchell\sopr-test-win\root`; the log is written next to the exe). The bundled zig 0.17.0 fails every
-compile under Wine 11 (`checking cache failed: manifest_create Unexpected`), so the game-code build doesn't run there yet
-(being investigated).
+**Testing the Windows build under Proton-GE** (2026-11-30, GE-Proton11-15): `~/sopr-test-win/run.sh <app dir> [args]`
+(prefix `~/sopr-test-win/pfx`; data root `Z:\home\mitchell\sopr-test-win\root` unless `ODYSSEY_DATA_ROOT` is set; the log
+is written next to the exe; `wineserver -k` with that prefix after a timed run).
+- *The game-code build:* the bundled zig 0.17.0 fails every compile under Wine (`checking cache failed: manifest_create
+  Unexpected`). zig's cache locks its manifest with `NtLockFile(..., IoStatusBlock, ...)`, and Wine's NtLockFile returns
+  STATUS_NOT_IMPLEMENTED (0xC0000002) whenever an IO status block, key or APC is passed (`~/sopr-test-win/wp-proof/
+  locktest.c`); zig 0.16.0 and 0.17.1 fail the same way. `zig clang` (no zig cache) and `zig lld-link` work there, and so
+  does llvm-mingw's clang. Test workaround (the supported "source checkout with its own clang" path):
+  `ODYSSEY_CC='Z:\home\mitchell\sopr-test-win\llvm-mingw-ucrt\llvm-mingw-20261117-ucrt-x86_64\bin\x86_64-w64-mingw32-clang.exe'`
+  (llvm-mingw 20261117 UCRT, sha256 checked against GitHub's digest). Vanilla: 421 files in 478 s; the SR mod's library:
+  442 files in 583 s. Real Windows is unaffected (zig works there); only Wine/Proton players would need a change.
+- *Speed:* the Windows build runs at 2-3 FPS under Proton on this PC (Ryzen 9950X3D, RADV), mostly idle (perf: ~0.2 of a
+  core busy in all) - a wait, not CPU. Upstream's own v1.0.8 Windows release does the same (1.4-1.5 FPS, same prefix and
+  compiler), and so does Proton's fsync instead of ntsync, so it is not this branch's (fsr4-steam-deck.md saw ~8 FPS on a
+  Deck). Proton is good for functional checks here (setup, loading, mods, connect), not for speed.
+- *The fork build on Windows* (CI zip of 01f9531): the setup builds both libraries (754 files, 565 s); at boot all 11 RW
+  aliases map (`[kernel] MapProcessMemory ... (a code mod's RW alias)`: the placeholder / section-view path works in the
+  app) and the mod's trampolines resolve. Then `nvos InitCheck: Use of nv::InitializeGraphics is required` (an SDK
+  abort): the mod's NVN addon got the real driver's `nvnDeviceInitialize` (0x70042bff2c) from `nvnBootstrapLoader`'s
+  original. Cause: gen.py gives a code mod's sdk the host's HLE bodies (nifm, swkbd, NVN bootstrap) from the
+  `HLE_FUNC` names it finds by walking `../runtime` next to itself - which only a checkout has. Every packaged build
+  (Windows zip, Linux AppImage, macOS) generated the mod's sdk without them (the Windows DLL's `f_70042f05ec_original`
+  is the lifted console body; a checkout-built library's calls `hle_lookup_impl`). The Linux "players' build" test
+  above used the checkout's generator, so it didn't show. The same fork build on Linux (checkout-built library): Cap
+  Kingdom with the mod's "1P Speedrun SR-1.0.0" HUD, connected. Fixed in 45d63c1: the packages ship the names as
+  `gamelib-src/hle_funcs.txt` (tools/hle_funcs.py), gen.py reads them with `--hle-funcs` and refuses a code mod's sdk
+  without them (`make test-hle-funcs`).
