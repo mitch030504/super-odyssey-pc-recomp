@@ -108,6 +108,12 @@ IMGUI_OBJ := $(B)/imgui/imgui.o $(B)/imgui/imgui_draw.o $(B)/imgui/imgui_tables.
 # platform. runtime/net/tls.c is the only runtime user for now (the ssl service's client, docs/NEXTENDO.md B2).
 MBEDTLS_SRC := $(wildcard third_party/mbedtls/library/*.c)
 MBEDTLS_OBJ := $(patsubst third_party/mbedtls/library/%.c,$(B)/mbedtls/%.o,$(MBEDTLS_SRC))
+# Monocypher 4.0.2 (third_party/monocypher, CC0 / BSD-2, vendored unchanged): Ed25519 with SHA-512 for Nextendo's
+# signed catalog (runtime/net/nextendo_catalog.c). The optional file is the standard Ed25519 API; plain Monocypher
+# signs with BLAKE2b, which Nextendo does not use.
+MONOCYPHER_SRC := third_party/monocypher/monocypher.c third_party/monocypher/optional/monocypher-ed25519.c
+MONOCYPHER_OBJ := $(patsubst third_party/monocypher/%.c,$(B)/monocypher/%.o,$(MONOCYPHER_SRC))
+$(B)/rt/net/nextendo_catalog.o: RTFLAGS += -Ithird_party/monocypher -Ithird_party/monocypher/optional
 
 ifeq ($(PLATFORM),macos)
 SDL      := $(or $(DEPS),/opt/homebrew/opt/sdl3)
@@ -250,7 +256,7 @@ $(B)/rt/%.o: runtime/%.m $(RT_HDRS)
 # linked to a temp file, then renamed over: a copy of the game still running keeps its (old) file - relinking in
 # place gets running copies killed by macOS (code signature of the changed pages). The temp file keeps the real name
 # (in a folder of its own): on Windows the import library records the name the game code library loads it by.
-$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MBEDTLS_OBJ)
+$(EXE): $(RT_OBJ) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MBEDTLS_OBJ) $(MONOCYPHER_OBJ)
 	@mkdir -p $(dir $@)link
 	$(CXX) -o $(dir $@)link/$(notdir $@) $^ $(LDFLAGS)
 	mv -f $(dir $@)link/$(notdir $@) $@
@@ -281,6 +287,10 @@ $(B)/imgui/imgui_impl_metal.o: $(IMGUI)/backends/imgui_impl_metal.mm
 $(B)/mbedtls/%.o: third_party/mbedtls/library/%.c third_party/mbedtls/include/mbedtls/mbedtls_config.h
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -Ithird_party/mbedtls/include -Ithird_party/mbedtls/library -c $< -o $@
+# Vendored Monocypher: its own flags (no -Wall: not our code).
+$(B)/monocypher/%.o: third_party/monocypher/%.c
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -Ithird_party/monocypher -Ithird_party/monocypher/optional -c $< -o $@
 
 # Python: tools/venv (macOS, Linux: bin/python, Windows: Scripts/python.exe)
 PY := $(firstword $(wildcard tools/venv/bin/python) $(wildcard tools/venv/Scripts/python.exe))
@@ -353,7 +363,7 @@ $(B)/ptbr-test.o: tools/test_ptbr_install.c runtime/ptbr_install.h
 	$(CC) $(RTFLAGS) -c $< -o $@
 
 PTBR_TEST := $(B)/test_ptbr_install$(if $(filter windows,$(PLATFORM)),.exe)
-$(PTBR_TEST): $(filter-out $(B)/rt/main.o,$(RT_OBJ)) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MBEDTLS_OBJ) $(B)/ptbr-test-main.o $(B)/ptbr-test.o
+$(PTBR_TEST): $(filter-out $(B)/rt/main.o,$(RT_OBJ)) $(BACKEND_OBJ) $(UI_OBJ) $(IMGUI_OBJ) $(MBEDTLS_OBJ) $(MONOCYPHER_OBJ) $(B)/ptbr-test-main.o $(B)/ptbr-test.o
 	$(CXX) -o $@ $^ $(filter-out -Wl$(comma)--out-implib% -Wl$(comma)--subsystem%,$(LDFLAGS))
 
 .PHONY: test-ptbr-installer
@@ -434,6 +444,22 @@ $(TLS_TEST): $(TLS_TEST_SRC) runtime/net/tls.h runtime/net/nextendo_trust.h runt
 .PHONY: test-ssl
 test-ssl: $(TLS_TEST)
 	$(TLS_TEST)
+# Nextendo's signed catalog (runtime/net/nextendo_catalog.c) and the HTTPS layer's curl config builder
+# (runtime/net/https.c): tests/nextendo_catalog_test.c makes a throwaway Ed25519 key with the vendored Monocypher, signs
+# a good envelope and each refusal (a changed payload/signature byte, a wrong key id/document type, revision 0,
+# expiry, missing fields, bad base64, truncation), checks the version rules and the real catalog fixture. No network.
+NEXTENDO_CATALOG_TEST_SRC := tests/nextendo_catalog_test.c runtime/net/nextendo_catalog.c runtime/net/https.c \
+                             third_party/monocypher/monocypher.c third_party/monocypher/optional/monocypher-ed25519.c
+NEXTENDO_CATALOG_TEST := $(B)/test_nextendo_catalog$(if $(filter windows,$(PLATFORM)),.exe)
+$(NEXTENDO_CATALOG_TEST): $(NEXTENDO_CATALOG_TEST_SRC) runtime/net/nextendo_catalog.h runtime/net/https.h runtime/paths.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Itests -Iruntime \
+		-Ithird_party/monocypher -Ithird_party/monocypher/optional $(OSFLAGS) \
+		-o $@ $(NEXTENDO_CATALOG_TEST_SRC) $(if $(filter windows,$(PLATFORM)),-lwinhttp -lws2_32,-lpthread)
+
+.PHONY: test-nextendo-catalog
+test-nextendo-catalog: $(NEXTENDO_CATALOG_TEST)
+	$(NEXTENDO_CATALOG_TEST)
 
 # The ssl service in its Nextendo mode (runtime/services/ssl.c, settings_nextendo): tests/ssl_service_test.c drives
 # ISslService, ISslContext and ISslConnection with a real TLS server on 127.0.0.1 and the guest's socket made by bsd.c's
