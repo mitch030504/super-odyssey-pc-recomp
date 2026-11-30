@@ -110,23 +110,31 @@ void codemod_hash_file(uint64_t h[2], const char *path) {
     fclose(f);
 }
 
+bool codemod_manifest_path(const char *rel, char *out, size_t cap) {
+    if (!rel || !*rel) return false;
+    if (rel[0] == '/') {
+        if ((size_t)snprintf(out, cap, "%s", rel) >= cap) return false;
+    } else if (!rt_resource(rel, rel, out, cap) &&
+               (size_t)snprintf(out, cap, "%s/%s", rt_data_root(), rel) >= cap) {
+        return false;
+    }
+    FILE *f = fopen(out, "rb");
+    if (!f) return false;
+    fclose(f);
+    return true;
+}
+
 // Its manifest (the generator's --sites): `at`, or "" without one (a release may have none - no sites, the code the
-// vanilla library is made of too). `ok`: it was read. A relative one is the app's own file (data/mods/..., shipped with
-// it as the generator's other inputs are): next to the app, or the checkout's for a developer build (rt_resource); the
-// data root's as a last resort. Not found: the hash is 0, which no library built with the manifest has - said here, as
-// the mod then runs without its library ("isn't built").
+// vanilla library is made of too). `ok`: it was read. Not found: the hash is 0, which no library built with the manifest
+// has - said here, as the mod then runs without its library ("isn't built").
 static uint64_t manifest_hash(const char *at, bool *ok) {
     char path[1100] = "";
     if (ok) *ok = false;
     if (!at || !*at) return 0;
-    if (at[0] == '/') snprintf(path, sizeof path, "%s", at);
-    else if (!rt_resource(at, at, path, sizeof path)) snprintf(path, sizeof path, "%s/%s", rt_data_root(), at);
-    FILE *f = fopen(path, "rb");
-    if (!f) {
+    if (!codemod_manifest_path(at, path, sizeof path)) {
         LOG("[codemod] its manifest %s isn't next to the app (nor in the data root): the mod runs without its library\n", at);
         return 0;
     }
-    fclose(f);
     uint64_t h[2];
     codemod_hash_file(h, path);
     if (ok) *ok = true;

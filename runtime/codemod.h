@@ -100,6 +100,11 @@ int codemod_lib_id(char *out, size_t cap, const char *build_id, const uint8_t sh
 bool codemod_lib_name(char *out, size_t cap, const char *fx);  // odyssey_game-<fx>.<ext>
 // gamebuild.c's hash of a file (hash2), into h[2] (the seed for nothing)
 void codemod_hash_file(uint64_t h[2], const char *path);
+// Where a code mod's manifest (`rel`, data/mods/...: the generator's --sites) is: next to the app, or the checkout's for
+// a developer build (rt_resource), then the data root's; an absolute one is itself. False: it isn't there. The build
+// (gamebuild.c: the generator's --sites) and the library's id (manifest_hash) both look it up with this, so the file the
+// build reads is the one whose hash the game computes.
+bool codemod_manifest_path(const char *rel, char *out, size_t cap);
 // A code mod's library's id: the build's id, "-", 64 hex digits (the mod's sha256), "-", 16 (the manifest's hash). With a
 // code mod on, id_matches also says it is that mod's, for this build's generator sites; without one, any modded id is its
 // own (it was built: switching the mod off mustn't build it again). False: not a modded id at all.
