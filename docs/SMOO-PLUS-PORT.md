@@ -223,3 +223,42 @@ Vanilla generation byte-identical (`check_vanilla.sh` 0). Needs a regenerated su
 
 **Also seen:** a client still doing its one-time shader preparation (a fresh data root) ignored `timeout`'s SIGTERM and
 played on; a second SIGTERM ended it. Warm the cache (one run) before timed multi-client tests.
+
+## Forks, the players' build and Windows (2026-11-30, later)
+
+**Owner decisions:** live testing on public smoo.it servers is allowed; any change to SMOO-Plus goes in a fork under the
+owner's GitHub account (mitch030504); Windows is required, built by GitHub CI on the owner's fork of this project
+(`ci/smoo-plus`; the original repo is read-only for the owner) and tested here under Proton-GE Latest.
+
+**Forks (github.com/mitch030504/...):**
+- `SMOO-Plus`, branch `sr-1.0.0-recomp`: tag SR-1.0.0 + the first-boot NULL check in `SpeedbootLoad::getStageName` +
+  CI repairs (LibHakkun's stdlib-19.1.0-3 release is gone: -2 through the GitHub API, its libc.a's abort.o dropped;
+  `ubuntu-24.04`, as apt.llvm.org has no LLVM 20 for newer Ubuntu) + LibHakkun from the fork below. Its CI builds the
+  mod (artifact `build`: SMOO-Plus-Speedrun.nso = exefs/subsdk4, main.npdm). Branch `sr-1.0.0-ci` = the tag + only the
+  CI repairs: its build is not byte-identical to the official one (628,477 vs 628,591 bytes: the toolchain and stdlib
+  differ), so a fork build is a known mod of its own (sha256, manifest).
+- `LibHakkun`, branch `recomp-win-alias` (6c232a22 + one change): `mapRoToRw` picks an RW-alias address congruent to the
+  source modulo 64 KB with the 64 KB-rounded span free (Windows views start on 64 KB boundaries); on a console any page
+  works, so nothing changes there.
+- `super-odyssey-pc-recomp`: Actions on; `ci/smoo-plus` builds the Windows zip and the AppImage.
+
+**The players' build makes the mod's library** (cf30f3f, runtime/gamebuild.c): with a known code mod on, the setup
+generates subsdk4 (--br-all) and main/sdk again with the manifest's sites and links `odyssey_game-<sha8>` beside the
+vanilla library (both in one run when the vanilla one is missing; only the mod's when the vanilla one is current).
+Verified on Linux with SR-1.0.0: 752 files / 14 min from nothing, 442 / 10.5 min for the mod's alone; the app loads it by
+itself and plays online. The packages now ship `data/mods/smoo-plus/*.json` (eae4a78).
+
+**DNS by name fixed** (e447376): the SDK reads hostent addresses with ntohl, so sfdnsres sends them byte-reversed (as
+for addrinfo). Before, `piplup.smoo.it` (87.106.63.108) was dialled as 108.63.106.87. Live: two recomp SR clients on
+`piplup.smoo.it:1028` by name, checkpoint sync seen in B's event log.
+
+**Windows code mods** (f9fa948, runtime/platform/windows_mem.c): with a known code mod on (codemod_peek, before the
+reservation), the guest window is 64 KB placeholders; module images are pagefile sections, an RW alias is a second view
+(MapViewOfFile3) where the alias address is congruent to the source modulo 64 KB - the LibHakkun fork's builds only (the
+official binary's alias is refused and the mod switches off). `make test-win-alias WINE=<Proton-GE wine>`: 27 checks
+under Wine 11. Not yet seen on real Windows; the app's run under Proton is the next step.
+
+**Testing the Windows build under Proton-GE:** `~/sopr-test-win/run.sh <app dir> [args]` (prefix `~/sopr-test-win/pfx`,
+data root `Z:\home\mitchell\sopr-test-win\root`; the log is written next to the exe). The bundled zig 0.17.0 fails every
+compile under Wine 11 (`checking cache failed: manifest_create Unexpected`), so the game-code build doesn't run there yet
+(being investigated).
