@@ -106,15 +106,21 @@ void codemod_hash_file(uint64_t h[2], const char *path) {
 }
 
 // Its manifest (the generator's --sites): `at`, or "" without one (a release may have none - no sites, the code the
-// vanilla library is made of too). `ok`: it was read.
+// vanilla library is made of too). `ok`: it was read. A relative one is the app's own file (data/mods/..., shipped with
+// it as the generator's other inputs are): next to the app, or the checkout's for a developer build (rt_resource); the
+// data root's as a last resort. Not found: the hash is 0, which no library built with the manifest has - said here, as
+// the mod then runs without its library ("isn't built").
 static uint64_t manifest_hash(const char *at, bool *ok) {
     char path[1100] = "";
     if (ok) *ok = false;
     if (!at || !*at) return 0;
     if (at[0] == '/') snprintf(path, sizeof path, "%s", at);
-    else snprintf(path, sizeof path, "%s/%s", rt_data_root(), at);
+    else if (!rt_resource(at, at, path, sizeof path)) snprintf(path, sizeof path, "%s/%s", rt_data_root(), at);
     FILE *f = fopen(path, "rb");
-    if (!f) return 0;
+    if (!f) {
+        LOG("[codemod] its manifest %s isn't next to the app (nor in the data root): the mod runs without its library\n", at);
+        return 0;
+    }
     fclose(f);
     uint64_t h[2];
     codemod_hash_file(h, path);
@@ -176,17 +182,19 @@ int codemod_lib_id(char *out, size_t cap, const char *build_id, const uint8_t sh
     return snprintf(out, cap, "%s%s%s-%016llx", build_id, CODEMOD_ID_MARK, hex, (unsigned long long)manifest);
 }
 
-// "<build id>-<64 hex digits>-<16 hex digits>": where the tail after the build's id starts
+// "<build id>-<64 hex digits>-<16 hex digits>", the build id this build's (gamelib_id, its CPU level too): where the tail
+// after the build's id starts. Read from the end, and the build id compared with gamelib_id() - not GAMELIB_ID, which the
+// Makefile defines for gamelib.c and gamebuild.c only: here it is gamelib.h's "dev", and no real library's id matched.
 static bool split_id(const char *id, size_t *tail) {
-    size_t n = strlen(GAMELIB_ID), m = strlen(CODEMOD_ID_MARK);
-    if (strncmp(id, GAMELIB_ID, n) || strncmp(id + n, CODEMOD_ID_MARK, m)) return false;
-    const char *t = id + n + m;
-    size_t h = 0;
-    while (isxdigit((unsigned char)t[h])) h++;
-    if (h != 64 || t[h] != '-' || strlen(t + h + 1) != 16) return false;
-    for (size_t i = h + 1; t[i]; i++)
-        if (!isxdigit((unsigned char)t[i])) return false;
-    *tail = n + m;
+    size_t n = strlen(id), m = strlen(CODEMOD_ID_MARK);
+    if (n < m + 64 + 1 + 16) return false;
+    const char *t = id + n - 16 - 1 - 64;  // (the sha256's 64 hex digits, "-", the manifest's 16)
+    for (int i = 0; i < 64 + 1 + 16; i++)
+        if (i == 64 ? t[i] != '-' : !isxdigit((unsigned char)t[i])) return false;
+    size_t b = (size_t)(t - id) - m;  // (the build id's length)
+    const char *gid = gamelib_id();
+    if (strncmp(id + b, CODEMOD_ID_MARK, m) || strlen(gid) != b || strncmp(id, gid, b)) return false;
+    *tail = b + m;
     return true;
 }
 

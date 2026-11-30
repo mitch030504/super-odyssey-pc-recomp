@@ -90,6 +90,8 @@ the same servers. Owner's decisions:
 - Vanilla is unchanged: the generated code is byte-identical (`.refs/check_vanilla.sh`), and every new runtime path
   sits behind "a code mod is on" or the `online` setting.
 - Held frames with the mod, two clients in Cap Kingdom, per 10 s: mostly 0-5, one window of 29.
+- The mod's ImGui debug menu (ZR + Up) draws: FPS, server, socket state, mod and server version.
+- The server address typed in once is kept in the mod's save: the next start connects without asking.
 
 **Things that weren't obvious (the fixes are in the commits):**
 - The mod's clang code has compressed jump tables. `gen.py --br-all` lifts every `br` target and doesn't split
@@ -102,21 +104,30 @@ the same servers. Owner's decisions:
 - The mod's romfs adds new directories. `fs.c` creates them in a relocated directory table.
 - Servers tell players apart by the account id. Online, each install has its own random id, kept in the data root's
   `online-account.bin`. Offline, the fixed id is used as before.
+- NVN's texture handle 0 is a real texture (texture 0, sampler 0). The mod's ImGui font sits there in its own pools;
+  the executor read 0 as "nothing bound", so every glyph was transparent. The game itself never registers below the 256
+  reserved descriptors, so its draws keep the old path.
+- `GAMELIB_ID` is only defined (by the Makefile) for `gamelib.c` and `gamebuild.c`. `codemod.c` compared the modded
+  library's id with the header's `"dev"` fallback, so no modded library ever matched; it uses `gamelib_id()` now.
 
 **Running a test client (dev build):**
-- Generate `main` and `sdk` with `gen.py --sites data/mods/smoo-plus/0.6.0-pre.json`, and `subsdk4` with
-  `--br-all` at 0x7003800000. Then `make … GEN=<that dir> all`.
-- Environment: `ODYSSEY_ONLINE=1`, `ODYSSEY_SWKBD_TEXT="<server ip>;<port>"` (answers the mod's two keyboards in
-  order), and `ODYSSEY_PLAYER_NAME=<name>` (default Link). A second client needs its own `ODYSSEY_DATA_ROOT`.
+- One command builds the vanilla game code and the mod's, and the modded library next to the vanilla one:
+  `make codemod CODEMOD=<the release's exefs/subsdk4> SITES=data/mods/smoo-plus/0.6.0-pre.json` (what it does per step:
+  `make gen CODEMOD=… SITES=…`, then `make codemod-libs CODEMOD=… SITES=…`; README.md, *Code mods*). The library is
+  `build/odyssey_game-<first 8 hex of the mod's sha256>.so`, holding main, subsdk0, subsdk4 and sdk.
+- The library is found next to the vanilla one; the manifest (`data/mods/...`) next to the app or in the checkout.
+- Online and the player name: the Mods tab's *Online* section, or `ODYSSEY_ONLINE=1` and `ODYSSEY_PLAYER_NAME=<name>`
+  for one run (default Link). `ODYSSEY_SWKBD_TEXT="<server ip>;<port>"` answers the mod's two keyboards in order (tests).
+  A second client needs its own `ODYSSEY_DATA_ROOT`.
 
 **Not done yet:**
 - Cross-play with Ryujinx or Switch on the same server (the owner's step). First check that two Ryujinx clients work
   with 0.5-pre.
 - The player-facing build: `runtime/gamebuild.c` doesn't lift `subsdk4` or pass `--sites` / `--br-all` yet (see
-  `.refs/parked/w2b-gamebuild-setup.diff`). The Makefile still has broken `codemod-libs` / `MODDED_*` /
-  `CODEGEN_*` / `gen-codemod` leftovers.
-- No menu entries for `online` or the player name.
+  `.refs/parked/w2b-gamebuild-setup.diff`). The Makefile's dev path is done: `make codemod CODEMOD=… SITES=…` builds
+  the modded library (one library, all four modules, its own id).
 - Linux only. Windows and macOS have no alias mapping yet, so a code mod is switched off there (`codemod_off`).
-- Untested: twists, gamemodes, the ImGui menu, and `SMOOData` save persistence across restarts.
+- Untested: twists and gamemodes in play (in 0.6.0-pre neither patches game code at run time: every site is written
+  at boot), the mod's settings window.
 - Later: SR-1.0.0 (protocol family 2), and game 1.4.1. SMOO's `VersionList.sym` calls build `b424be15…` 1.3.0;
   check that first.

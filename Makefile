@@ -39,40 +39,61 @@ GENFLAGS := -O1 -fno-strict-aliasing -Wno-return-type -Wno-unused-label -fvisibi
 
 # The game code (made by `make gen` from your own game files) is its own library next to the app (runtime/gamelib.h);
 # the app itself holds none of it
-GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/subsdk0/*.c) $(wildcard $(GEN)/subsdk4/*.c) $(wildcard $(GEN)/sdk/*.c)
+GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/subsdk0/*.c) $(wildcard $(GEN)/sdk/*.c)
 GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/obj/tools/gamelib_entry.o
 # the modules made by `make gen`, in load order: their tables go into the library (tools/gamelib_entry.c). A code mod's
-# subsdk4 is between subsdk0 and sdk (runtime/codemod.h; loader.c's order)
-GEN_MODS := $(foreach m,main subsdk0 subsdk4 sdk,$(if $(wildcard $(GEN)/$(m)/*.c),$(m)))
+# subsdk4 is not one of them: it is $(GEN)/subsdk4, and goes into the mod's own library (below), never into the vanilla one.
+GEN_MODS := $(foreach m,main subsdk0 sdk,$(if $(wildcard $(GEN)/$(m)/*.c),$(m)))
 
-# Code mods (runtime/codemod.h): `make gen CODEMOD=<the mod's exefs/subsdk4> SITES=<its manifest>` generates the mod's code
-# too - subsdk4 at its base between subsdk0 and sdk (from the NSOs' headers: tools/codemod_base.py, runtime/codemod.c's
-# subsdk4_base), into $(GEN)/subsdk4, and main and sdk with the manifest's live sites (--sites) into $(GEN)/*-modded -
-# and links it as the mod's library, odyssey_game-<first 8 hex digits of its sha256>.<ext>, next to and apart from the
-# vanilla library: switching the mod on and off rebuilds neither. The modded library's id (codemod.h codemod_lib_id) is
-# the build's, the mod's sha256 and its manifest's hash (tools/codemod_hash.py, python3: runtime/gamebuild.c's hash2), so
-# the game's own build of it is this one. Without CODEMOD, `make gen` and `make` are what they were.
+# Code mods (runtime/codemod.h): `make gen CODEMOD=<the mod's exefs/subsdk4> [SITES=<its manifest>]` generates the mod's
+# code too, and `make codemod-libs` (the same CODEMOD= SITES=) links it as ONE library next to the vanilla one. All of
+# it in one command: `make codemod CODEMOD=... SITES=...` (the vanilla app and library too, then both).
+# - $(GEN)/subsdk4: the mod itself, at its base between subsdk0 and sdk (the NSOs' headers: tools/codemod_base.py,
+#   runtime/codemod.c's subsdk4_base), lifted with --br-all (its clang-built code has compressed jump tables) and no HLE;
+# - $(GEN)/main-modded and $(GEN)/sdk-modded: main and sdk as the vanilla ones (the same HLE), plus the manifest's live
+#   sites (--sites), which is what differs from the vanilla code.
+# The modded library (odyssey_game-<first 8 hex digits of the mod's sha256>.<ext>) holds all four modules in load order -
+# main-modded, subsdk0 (the vanilla subsdk0: the mod leaves it alone), subsdk4, sdk-modded - and its own id (its .id file,
+# and the id it reports: tools/gamelib_entry.c). That id is codemod.h codemod_lib_id's, byte for byte (CODEMOD_LIB_ID,
+# below). Switching the mod on and off rebuilds neither library. Without CODEMOD, `make gen` and `make` are what they
+# were: subsdk4 is not in the vanilla library, and nothing of the mod's is.
 CODEMOD   ?=
 SITES     ?=
 CODEMOD_A := $(abspath $(CODEMOD))
 SITES_A   := $(if $(SITES),$(abspath $(SITES)),)
-CODEMOD_EXT := $(suffix $(notdir $(GAMELIB)))
-CODEMOD_SHA := $(if $(CODEMOD_A),$(shell (shasum -a 256 $(CODEMOD_A) 2>/dev/null || sha256sum $(CODEMOD_A) 2>/dev/null) | cut -d' ' -f1))  # (no CODEMOD: nothing runs - shasum would read stdin)
-CODEMOD_MANIFEST := $(shell test -n "$(SITES_A)" && test -f "$(SITES_A)" && python3 tools/codemod_hash.py $(SITES_A) 2>/dev/null)
+# the mod's sha256 (tools/codemod_hash.py), and its manifest's hash (16 hex digits: tools/codemod_hash_manifest.py,
+# runtime/codemod.c manifest_hash's, gamebuild.c's hash2)
+CODEMOD_SHA := $(if $(CODEMOD_A),$(shell python3 tools/codemod_hash.py "$(CODEMOD_A)" 2>/dev/null))
+CODEMOD_MANIFEST := $(if $(SITES_A),$(shell test -f "$(SITES_A)" && python3 tools/codemod_hash_manifest.py "$(SITES_A)" 2>/dev/null))
 SITES_ARG := $(if $(SITES_A),--sites $(SITES_A))
-CODEGEN   := subsdk4
-CODEGEN_FILES := $(sort $(wildcard $(GEN)/$(CODEGEN)/*.c))
-CODEGEN_BASE := $(shell test -n "$(CODEMOD_A)" && python3 tools/codemod_base.py extracted/exefs $(CODEMOD_A) 2>/dev/null)
-CODEGEN_MODS := $(foreach m,main subsdk0 subsdk4 sdk,$(if $(wildcard $(GEN)/$(m)/*.c),$(m)))
-CODEGEN_OBJ := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(CODEGEN_FILES)))
-CODEGEN_LIB := odyssey_game-$(strip $(shell echo '$(CODEMOD_SHA)' | cut -c1-8))$(CODEMOD_EXT)
-CODEGEN_LIB_ID := $(GAMELIB_ID)-$(CODEMOD_SHA)-$(if $(CODEMOD_MANIFEST),$(CODEMOD_MANIFEST),0000000000000000)
-# main and sdk with the manifest's sites: what differs from the vanilla code, kept apart (as the vanilla code is kept)
-MODDED_SRC := $(wildcard $(GEN)/main-modded/*.c) $(wildcard $(GEN)/sdk-modded/*.c)
-MODDED_OBJ := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(MODDED_SRC)))
-MODDED_MODS := $(foreach m,main subsdk0 sdk,$(if $(wildcard $(GEN)/$(m)-modded/*.c),$(m)))
-MODDED_LIB := odyssey_game-modded$(CODEMOD_EXT)
-MODDED_LIB_ID := $(GAMELIB_ID)-
+# subsdk4's base (0x7003800000 on 1.0.0): the command, run once with CODEMOD set (make gen, codemod-libs: they need
+# extracted/exefs/ and the mod): "" without CODEMOD, so nothing runs
+CODEMOD_BASE := $(if $(CODEMOD_A),$(shell python3 tools/codemod_base.py extracted/exefs "$(CODEMOD_A)" 2>/dev/null))
+# gamelib_id's CPU level (runtime/gamelib.c), which the library's id carries: -avx, -v2, -x64 on an x86-64 CPU without
+# AVX2 + FMA + BMI2, the build's own level (x86-64-v3) with them, and none off x86-64 (not x86: the build's target).
+# ODYSSEY_CPU_LEVEL=avx / v2 / x64 forces one, as the runtime's (v3, or anything it doesn't know: the build's own).
+# Plain shell: the library's id must be the one codemod_lib_id computes when the game starts on this machine.
+CODEMOD_CPU_SH := if [ "$(ARCH)" = x86_64 ] && [ -r /proc/cpuinfo ]; then \
+    if ! (grep -qw avx2 /proc/cpuinfo && grep -qw fma /proc/cpuinfo && grep -qw bmi2 /proc/cpuinfo); then \
+      if grep -qw avx /proc/cpuinfo && grep -qw sse4_2 /proc/cpuinfo && grep -qw popcnt /proc/cpuinfo; then echo avx; \
+      elif grep -qw sse4_2 /proc/cpuinfo && grep -qw popcnt /proc/cpuinfo && grep -qw ssse3 /proc/cpuinfo; then echo v2; \
+      else echo x64; fi; \
+    fi; \
+  fi
+CODEMOD_CPU := $(if $(filter avx v2 x64,$(ODYSSEY_CPU_LEVEL)),$(ODYSSEY_CPU_LEVEL),$(shell $(CODEMOD_CPU_SH)))
+# the code mod's generated code: its own objects, apart from the vanilla ones ($(B)/obj/<module>/), under
+# $(B)/obj/codemod/<module>/ (the rules below: each file's name has a dash, which the vanilla objects' rule
+# ($(B)/obj/%.o: $(GEN)/%.c) would map to the wrong module)
+CODEMOD_SRC   := $(foreach m,main-modded subsdk4 sdk-modded,$(sort $(wildcard $(GEN)/$(m)/*.c)))
+CODEMOD_OBJ   := $(patsubst %.c,$(B)/obj/codemod/%.o,$(subst $(GEN)/,,$(CODEMOD_SRC)))
+# the library's modules in load order (tools/gamelib_entry.c's GAMELIB_MODULES): main, subsdk0 (if `make gen` made it:
+# the vanilla objects, as the vanilla library's list), subsdk4, sdk
+CODEMOD_MODS  := $(if $(wildcard $(GEN)/main-modded/*.c),main) $(if $(wildcard $(GEN)/subsdk0/*.c),subsdk0) \
+                 $(if $(wildcard $(GEN)/subsdk4/*.c),subsdk4) $(if $(wildcard $(GEN)/sdk-modded/*.c),sdk)
+# subsdk0's vanilla objects (the vanilla rules: the mod leaves subsdk0 alone); none if `make gen` made none. They are
+# named as the vanilla objects are ($(B)/obj/subsdk0/...), not by GEN_OBJ's path.
+CODEMOD_SUBSDK0 := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(wildcard $(GEN)/subsdk0/*.c)))
+CODEMOD_ENTRY   := $(B)/obj/codemod/gamelib_entry.o
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
             $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c
 RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/hle/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) \
@@ -151,6 +172,15 @@ GAMELIB_SRCS += tools/zig_slim.sh
 endif
 # (line endings don't count: a Windows checkout with CRLF and GitHub's LF one make the same library)
 GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | tr -d '\015' | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16)
+
+# The code mod's library (GAMELIB's own extension: .so, .dylib, .dll) and its id - codemod.h codemod_lib_id's, byte for
+# byte: this build's id for gamelib_id (GAMELIB_ID, then the CPU level as runtime/gamelib.c gives it: CODEMOD_CPU),
+# "-", the mod's sha256 (64 hex digits), "-", the manifest's hash (16). runtime/codemod.c makes the same at run time
+# (tools/codemod_hash.py and tools/codemod_hash_manifest.py are its two hashes), so the mod loads this library.
+CODEMOD_LIB    := $(B)/odyssey_game-$(strip $(shell echo '$(CODEMOD_SHA)' | cut -c1-8))$(suffix $(notdir $(GAMELIB)))
+CODEMOD_LIB_ID := $(GAMELIB_ID)$(if $(CODEMOD_CPU),-$(CODEMOD_CPU))-$(CODEMOD_SHA)-$(if $(CODEMOD_MANIFEST),$(CODEMOD_MANIFEST),0000000000000000)
+# the paths, one word each (a mod or manifest under a folder with a space), for `make gen`'s sub-make
+CODEMOD_SUBMAKE_ARGS := CODEMOD="$(CODEMOD_A)" SITES="$(SITES_A)"
 
 RT_OBJ   := $(patsubst runtime/%.c,$(B)/rt/%.o,$(RT_SRC))
 # (Windows: library headers' own paths, e.g. an assert's __FILE__ in vk_mem_alloc.h, name MSYS2's folder - which can be
@@ -248,46 +278,56 @@ gen:
 	cd tools && ../$(PY) gen.py sdk ../extracted/exefs/sdk 0x7004000000 ../$(GEN)/sdk --hle ../runtime/hle/hle_symbols.txt $(GENSIMD)
 	cd tools && ../$(PY) gen.py main ../extracted/exefs/main 0x7000000000 ../$(GEN)/main --hle ../runtime/hle/hle_symbols.txt $(GENSIMD)
 	$(if $(wildcard extracted/exefs/subsdk0),cd tools && ../$(PY) gen.py subsdk0 ../extracted/exefs/subsdk0 0x7003000000 ../$(GEN)/subsdk0 $(GENSIMD))  # (Odyssey's multimedia library)
-	$(if $(CODEMOD),$(MAKE) gen-codemod CODEMOD="$(CODEMOD_A)" SITES="$(SITES_A)")
+	$(if $(CODEMOD),$(MAKE) $(CODEMOD_SUBMAKE_ARGS) gen-codemod)  # (the mod's code too)
 
-# `make gen CODEMOD=<the mod's exefs/subsdk4> [SITES=<its manifest>]`: the code mod's (runtime/codemod.h). subsdk4 at its
-# base (above), and main and sdk with the manifest's sites when there is one - the generator's --sites, only when it is
-# given (gen.py has one: another worker's; before that, no manifest is passed and the sites are none).
+# `make gen CODEMOD=<the mod's exefs/subsdk4> [SITES=<its manifest>]`: the code mod's code too (runtime/codemod.h).
+# subsdk4 at its base, lifted with --br-all (the mod's clang code has compressed jump tables: gen.py's rule for a
+# clang-built module) and no HLE (it is the game's code, not the SDK's). main and sdk as the vanilla ones (the same
+# --hle), plus the manifest's sites (--sites, when there is one), into $(GEN)/main-modded and $(GEN)/sdk-modded.
 gen-codemod:
 	@test -n "$(CODEMOD)" || { echo 'make gen CODEMOD=<the code mod'"'"'s exefs/subsdk4> [SITES=<its manifest>]'; exit 1; }
-	@test -n "$(CODEGEN_BASE)" || { echo "$(CODEMOD): not a readable NSO, or extracted/exefs/ with main and sdk missing"; exit 1; }
-	@echo "code mod subsdk4: $(CODEMOD) (sha256 $(CODEMOD_SHA)) at $(CODEGEN_BASE)"
-	cd tools && ../$(PY) gen.py subsdk4 $(CODEMOD_A) $(CODEGEN_BASE) ../$(CODEGEN) $(GENSIMD)
-	$(if $(SITES),cd tools && ../$(PY) gen.py sdk ../extracted/exefs/sdk 0x7004000000 ../$(GEN)/sdk-modded --hle ../runtime/hle/hle_symbols.txt $(SITES_ARG) $(GENSIMD))
-	$(if $(SITES),cd tools && ../$(PY) gen.py main ../extracted/exefs/main 0x7000000000 ../$(GEN)/main-modded --hle ../runtime/hle/hle_symbols.txt $(SITES_ARG) $(GENSIMD))
+	@test -n "$(CODEMOD_SHA)" || { echo "$(CODEMOD): can't be read (its sha256: the library's name and id)"; exit 1; }
+	@test -n "$(CODEMOD_BASE)" || { echo "$(CODEMOD): not a readable NSO, or extracted/exefs/ with main and sdk missing (subsdk4's base)"; exit 1; }
+	@echo "code mod: $(CODEMOD) (sha256 $(CODEMOD_SHA)) at $(CODEMOD_BASE)"
+	cd tools && ../$(PY) gen.py subsdk4 "$(CODEMOD_A)" $(CODEMOD_BASE) ../$(GEN)/subsdk4 $(GENSIMD) --br-all
+	cd tools && ../$(PY) gen.py sdk ../extracted/exefs/sdk 0x7004000000 ../$(GEN)/sdk-modded --hle ../runtime/hle/hle_symbols.txt $(SITES_ARG) $(GENSIMD)
+	cd tools && ../$(PY) gen.py main ../extracted/exefs/main 0x7000000000 ../$(GEN)/main-modded --hle ../runtime/hle/hle_symbols.txt $(SITES_ARG) $(GENSIMD)
 
-# The code mod's library: subsdk4's files (into $(GEN)/subsdk4/) and, when there are sites, main's and sdk's again
-# (into $(GEN)/main-modded/ and $(GEN)/sdk-modded/). Each is compiled with the mod's id (CODEMOD_LIB_ID, which
-# tools/gamelib_entry.c writes in its .id file: -DCODEMOD_LIB_ID) and the mod's modules; the library links beside the
-# vanilla one, whose files and id it leaves alone.
-$(B)/obj/$(CODEGEN)/%.o: $(GEN)/$(CODEGEN)/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
+# main-modded's, subsdk4's and sdk-modded's own objects: the vanilla flags (so the same code), kept apart from the
+# vanilla ones ($(B)/obj/main-modded/ would be main's rule's, $(B)/obj/main/-modded/...: the dash). Their table symbols
+# are their module's (main-modded's table is main's: main_fn_*).
+$(B)/obj/codemod/main-modded/%.o: $(GEN)/main-modded/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
 	@mkdir -p $(dir $@)
-	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -DCODEMOD_LIB_ID='"$(CODEGEN_LIB_ID)"' \
-		-DGAMELIB_MODULES='$(foreach m,$(CODEGEN_MODS),X($(m)))' -c $< -o $@
-
-$(B)/$(CODEGEN_LIB): $(CODEGEN_OBJ)
-	$(CXX) $(GAMELIB_LDFLAGS) -o $@ $^
-	printf '%s\n' '$(CODEGEN_LIB_ID)' > $@.id
-
-$(B)/obj/main-modded/%.o: $(GEN)/main-modded/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
+	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -c $< -o $@
+$(B)/obj/codemod/subsdk4/%.o: $(GEN)/subsdk4/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
 	@mkdir -p $(dir $@)
-	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -DCODEMOD_LIB_ID='"$(GAMELIB_ID)-"' \
-		-DGAMELIB_MODULES='$(foreach m,$(MODDED_MODS),X($(m)))' -c $< -o $@
-$(B)/obj/sdk-modded/%.o: $(GEN)/sdk-modded/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
+	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -c $< -o $@
+$(B)/obj/codemod/sdk-modded/%.o: $(GEN)/sdk-modded/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
 	@mkdir -p $(dir $@)
-	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -DCODEMOD_LIB_ID='"$(GAMELIB_ID)-"' \
-		-DGAMELIB_MODULES='$(foreach m,$(MODDED_MODS),X($(m)))' -c $< -o $@
+	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -c $< -o $@
 
-$(B)/$(MODDED_LIB): $(MODDED_OBJ)
-	$(CXX) $(GAMELIB_LDFLAGS) -o $@ $^
-	printf '%s\n' '$(MODDED_LIB_ID)' > $@.id
-# Both libraries of a build with a code mod (make gen CODEMOD=... then make)
-codemod-libs: $(if $(CODEGEN_FILES),$(B)/$(CODEGEN_LIB)) $(if $(MODDED_SRC),$(B)/$(MODDED_LIB))
+# The library's entry: the modules in load order, and the library's id - the one its .id file holds (tools/gamelib_entry.c
+# reports -DCODEMOD_LIB_ID as the library's id: runtime/gamelib.c gamelib_codemods splits it)
+$(CODEMOD_ENTRY): tools/gamelib_entry.c $(GAMELIB_SRCS) $(wildcard $(GEN)/*/*_table.c)
+	@mkdir -p $(dir $@)
+	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -DCODEMOD_LIB_ID='"$(CODEMOD_LIB_ID)"' \
+		-DGAMELIB_MODULES='$(foreach m,$(CODEMOD_MODS),X($(m)))' -c $< -o $@
+
+# The code mod's library: one library, all four modules, beside the vanilla one (whose file and id it leaves alone).
+# subsdk0's objects are the vanilla ones (the vanilla flags), when `make gen` made them.
+$(CODEMOD_LIB): $(CODEMOD_OBJ) $(CODEMOD_SUBSDK0) $(CODEMOD_ENTRY)
+	$(CXX) $(GAMELIB_LDFLAGS) -o $@.tmp $^
+	mv -f $@.tmp $@
+	echo '$(CODEMOD_LIB_ID)' > $@.id
+
+# With a code mod: the mod's code (`make gen CODEMOD=... SITES=...`) and then its library. `codemod-libs` alone links
+# what `make gen CODEMOD=` generated (the vanilla app and library are `make`'s, or run first: the library links nothing
+# of the app, but the app is what loads it).
+codemod-libs: $(if $(CODEMOD_SRC),$(CODEMOD_LIB))
+# (sub-makes: codemod-libs' files are the ones gen-codemod makes, which a prerequisite list read before it ran wouldn't have)
+codemod: $(EXE) $(if $(strip $(GEN_SRC)),$(GAMELIB))
+	$(MAKE) $(CODEMOD_SUBMAKE_ARGS) gen-codemod
+	$(MAKE) $(CODEMOD_SUBMAKE_ARGS) codemod-libs
 gen-objs: $(GEN_OBJ)
 
 # Runtime objects only (no generated code, no link): quick compile check
@@ -320,6 +360,19 @@ $(BSD_TEST): $(BSD_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtim
 .PHONY: test-bsd
 test-bsd: $(BSD_TEST)
 	$(BSD_TEST)
+
+# The account nickname setting (runtime/settings.c settings_player_name; the menu's Mods tab, Player name):
+# tests/settings_player_name_test.c includes settings.c itself (its read-once values started over between checks) -
+# the 32-byte UTF-8 cut, ODYSSEY_PLAYER_NAME > the setting > Link, the ini line's round trip. Writes in a temporary folder.
+SETTINGS_NAME_TEST := $(B)/test_settings_player_name$(if $(filter windows,$(PLATFORM)),.exe)
+$(SETTINGS_NAME_TEST): tests/settings_player_name_test.c runtime/settings.c runtime/settings.h runtime/input_bind.h runtime/platform.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(DEPINC) $(OSFLAGS) \
+		-o $@ tests/settings_player_name_test.c -lSDL3 -lm
+
+.PHONY: test-settings-player-name
+test-settings-player-name: $(SETTINGS_NAME_TEST)
+	$(SETTINGS_NAME_TEST)
 
 # Code mods' live sites (runtime/codemod_sites.c; docs/SMOO-PLUS-PORT.md, section 4): tests/codemod_sites_test.c - the
 # words a mod writes, each checked (registers against Unicorn, an emulator; a CMP's flags against the encoding; the jumps
@@ -518,7 +571,7 @@ dist:
 	cd build/dist && /c/Windows/System32/tar.exe -a -cf "Super Odyssey PC Recomp-$(VERSION)-windows.zip" "Super Odyssey PC Recomp"
 	@echo "build/dist/Super Odyssey PC Recomp-$(VERSION)-windows.zip"
 
-.PHONY: all gen gen-objs runtime-objs dlls configure-exe deps-windows gen-helper dist deps app dmg appimage
+.PHONY: all gen gen-codemod codemod codemod-libs gen-objs runtime-objs dlls configure-exe deps-windows gen-helper dist deps app dmg appimage
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	clang -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c

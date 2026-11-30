@@ -290,6 +290,18 @@ Needs MSYS2 (UCRT64: clang, SDL3, FFmpeg, shaderc, Python) - `tools\setup_window
 3. A release: `make deps-windows` (an LGPL-only FFmpeg), `make gen-helper`, `tools/fetch_zig.sh`, then `make dist`.
    The zip holds no game code.
 
+### Code mods (developer build)
+
+A supported mod whose own code runs in the game - `subsdk4` of SMOO-Plus (online play) - is built from its official
+file, as the game's own modules are, into a library of its own next to the vanilla one (`odyssey_game-<first 8 hex of
+the mod's sha256>.so`); the game loads it when the mod is on, and the vanilla library when it is off:
+
+       make codemod CODEMOD=<the release's exefs/subsdk4> SITES=data/mods/smoo-plus/0.6.0-pre.json
+
+One command: `make gen` for the vanilla code, the mod's `subsdk4` and the site-patched `main` and `sdk`, the app, and
+then the modded library (`make codemod-libs`, with the same `CODEMOD=` `SITES=`). Linux only for now
+([design and status](docs/SMOO-PLUS-PORT.md)).
+
 ## How it works
 
 - `tools/` - the recompiler (Python): `gen.py` lifts every function of the game's NSO modules to C (`lifter.py`);

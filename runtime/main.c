@@ -172,9 +172,9 @@ static void boot(const char *root) {
     codemod_scan();  // (which code mod runs this start: which library to load, and subsdk4)
     if (!gamelib_load(root, why, sizeof why)) FATAL("%s\n", why);
     // A code mod on, and the plain game code loaded (no library built with it): the game runs without the mod. Its
-    // library (odyssey_game-<its hash>.<ext>, runtime/codemod.h) is a developer build - `make gen CODEMOD=<the mod's
-    // subsdk4> SITES=<its manifest>` and `make codemod-libs` (README) - not something the game builds for the player yet.
-    // Without that library there is no subsdk4 either: the mod's hooks aren't in the game code this run.
+    // library (odyssey_game-<its hash>.<ext>, runtime/codemod.h) is a developer build - `make codemod` (README) - not
+    // something the game builds for the player yet. Without it there is no subsdk4 either: the mod's hooks aren't in
+    // the game code this run.
 #ifndef __linux__
     // (a code mod needs shared pages for LibHakkun's RW aliases: platform/linux.c only so far)
     if (codemod_state()->mod) {
@@ -183,7 +183,7 @@ static void boot(const char *root) {
     }
 #endif
     if (!gamelib_is_modded() && codemod_state()->mod) {
-        LOG("[codemod] %s's game code isn't built (dev: make gen CODEMOD=<path> SITES=<manifest> && make codemod-libs): "
+        LOG("[codemod] %s's game code isn't built (dev: make codemod CODEMOD=<path> SITES=<manifest>): "
             "running without the mod\n", codemod_state()->mod->name);
         codemod_off();
     }

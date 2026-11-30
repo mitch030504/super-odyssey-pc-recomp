@@ -55,6 +55,11 @@ const char *rt_data_root(void) {
     static char cwd[900];
     return getcwd(cwd, sizeof cwd) ? cwd : ".";
 }
+// (runtime/paths.c: the app's own files - none here, so a known mod's manifest is looked for in the data root only)
+bool rt_resource(const char *name, const char *dev_rel, char *out, size_t n) {
+    (void)name, (void)dev_rel, (void)out, (void)n;
+    return false;
+}
 
 // ---- runtime/loader_query.c (nothing is loaded here), and runtime/loader.c's two readers of the game files' headers
 Module *loader_module(const char *name) {
@@ -344,11 +349,10 @@ int main(void) {
         check(codemod_lib_name(lib, sizeof lib, st.sha) && strstr(lib, "odyssey_game-03065ed4"), "its library: %s",
               codemod_lib_name(lib, sizeof lib, st.sha) ? lib : "(none)");
         char id[CODEMOD_ID_MAX], sha[17];
-        int len = st.mod ? codemod_lib_id(id, sizeof id, gamelib_id(), st.mod->sha256, 0) : 0;
+        int len = st.mod ? codemod_lib_id(id, sizeof id, gamelib_id(), st.mod->sha256, st.manifest_hash) : 0;
         check(len == (int)strlen("testbuild-") + 64 + 1 + 16 && (size_t)len < sizeof id,
               "its library's id: %s (%d bytes: the build's, the sha256, the manifest's hash)", id, len);
-        check(codemod_id_matches(id) || len > 0, "and the id is this start's mod's (its base id and its sha256 and "
-              "manifest's hash)");
+        check(codemod_id_matches(id), "and the id is this start's mod's (its base id and its sha256 and manifest's hash)");
         check(!codemod_id_matches("testbuild-03065ed42408b9f6") && !codemod_lib_for_id("nonsense", sha),
               "an id that isn't one (the build's alone, no sha256 and manifest) is none");
         codemod_scan();
