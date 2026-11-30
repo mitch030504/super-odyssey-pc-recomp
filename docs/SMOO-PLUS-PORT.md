@@ -265,9 +265,11 @@ for addrinfo). Before, `piplup.smoo.it` (87.106.63.108) was dialled as 108.63.10
 
 **Windows code mods** (f9fa948, runtime/platform/windows_mem.c): with a known code mod on (codemod_peek, before the
 reservation), the guest window is 64 KB placeholders; module images are pagefile sections, an RW alias is a second view
-(MapViewOfFile3) where the alias address is congruent to the source modulo 64 KB - the LibHakkun fork's builds only (the
-official binary's alias is refused and the mod switches off). `make test-win-alias WINE=<Proton-GE wine>`: 27 checks
-under Wine 11. Not yet seen on real Windows; the app's run under Proton is the next step.
+(MapViewOfFile3) where the alias address is congruent to the source modulo 64 KB - the LibHakkun fork's builds only. The
+official builds' aliases aren't congruent: before this change the app died at boot on such a mod; now it is refused
+before the reservation (the game runs vanilla, the menu and the log say why, and the mod's library is not built; the
+recomp fork's build of the same release runs). `make test-win-alias WINE=<Proton-GE wine>`: 27 checks under Wine 11. Not
+yet seen on real Windows; the app's run under Proton is the next step.
 
 **Testing the Windows build under Proton-GE:** `~/sopr-test-win/run.sh <app dir> [args]` (prefix `~/sopr-test-win/pfx`,
 data root `Z:\home\mitchell\sopr-test-win\root`; the log is written next to the exe). The bundled zig 0.17.0 fails every

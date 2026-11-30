@@ -2079,6 +2079,9 @@ static void tab_mods(float scale) {
             } else if (m->code_state == MOD_CODE_NEEDS_GAME) {
                 k += snprintf(d + k, sizeof d - k, "A code mod: %s. It needs game 1.0.0, and these game files are "
                               "another version, so it can't run.\n\n", m->code_name);
+            } else if (m->code_state == MOD_CODE_NEEDS_OS) {
+                k += snprintf(d + k, sizeof d - k, "A code mod: %s. This build of it can't run on Windows (its memory "
+                              "mapping needs Linux); the recomp fork's build of the same release can.\n\n", m->code_name);
             } else if (m->code_state == MOD_CODE_OTHER) {
                 k += snprintf(d + k, sizeof d - k, "A code mod, but not one this version can run (only subsdk4, as the "
                               "online mod's).\n\n");

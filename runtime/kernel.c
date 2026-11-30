@@ -1076,8 +1076,11 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
                 x[0] = R_INVALID_ADDRESS;
                 break;
             }
-            if (!plat_alias(x[0], src, size)) FATAL("svc 0x74: no alias of %#llx+%#llx at %#llx\n", (unsigned long long)src,
-                                                     (unsigned long long)size, (unsigned long long)x[0]);
+            if (!plat_alias(x[0], src, size))
+                FATAL("svc 0x74: no alias of %#llx+%#llx at %#llx: the alias address isn't 64 KB-congruent with its "
+                      "source, and Windows can only map a view there: this build of the mod can't run on Windows (its "
+                      "memory mapping needs Linux; use the recomp fork's build)\n", (unsigned long long)src,
+                      (unsigned long long)size, (unsigned long long)x[0]);
             region_insert(x[0], size, 7, 3, false);  // (MemoryState_Alias: what QueryMemory says there, so nothing maps over it)
             LOG("[kernel] MapProcessMemory %#llx <- %#llx+%#llx (a code mod's RW alias)\n", (unsigned long long)x[0],
                 (unsigned long long)src, (unsigned long long)size);

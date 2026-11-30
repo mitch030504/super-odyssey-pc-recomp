@@ -14,9 +14,11 @@
 
 #include "codemod.h"
 
-enum { MOD_CODE_NONE, MOD_CODE_ACTIVE, MOD_CODE_NEEDS_GAME, MOD_CODE_UNKNOWN, MOD_CODE_OTHER };
+enum { MOD_CODE_NONE, MOD_CODE_ACTIVE, MOD_CODE_NEEDS_GAME, MOD_CODE_NEEDS_OS, MOD_CODE_UNKNOWN, MOD_CODE_OTHER };
 // MOD_CODE_NEEDS_GAME: a known code mod, for game 1.0.0 - the only one any is made for; another game's files: the menu's
 // "needs game 1.0.0", and its code can't run (the game code stays the vanilla library's)
+// MOD_CODE_NEEDS_OS: a known code mod for these game files, whose code can't run on this OS (Windows: the official
+// builds' RW aliases aren't 64 KB-congruent; codemod_runs_on): as NEEDS_GAME, its code can't run
 // MOD_CODE_UNKNOWN: a code patch that isn't a known code mod: it can't be used (the log and the menu say so, as before)
 // MOD_CODE_OTHER: subsdk2, subsdk3, ... - only subsdk4 (LibHakkun) is supported
 
@@ -46,6 +48,9 @@ enum { MOD_REPLACED, MOD_ADDED, MOD_SKIPPED };
 #ifdef __cplusplus
 extern "C" {
 #endif
+// code_state's rule apart from the files: ACTIVE when the game matches and the mod's code runs on this OS (codemod_runs_on),
+// else NEEDS_GAME / NEEDS_OS. `windows`: the OS to ask about (the test asks both).
+int mods_code_state(bool game_matches, const CodeMod *cm, bool windows);
 int mods_count(void);  // the mods in mods/, in priority order (their names, alphabetical)
 const ModInfo *mods_get(int i);
 void mods_set_on(int i, bool on);  // menu: saved in settings.ini, applies the next time the game starts

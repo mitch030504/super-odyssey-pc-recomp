@@ -329,12 +329,43 @@ int main(void) {
         }
 
         // Which known release the folder is (CODEMOD_EXPECT, default 0.6.0-pre): its name and its sha256's first bytes,
-        // written out here so the test doesn't take them from the table it checks.
-        static const struct { const char *name, *sha8; } RELEASES[] = {
-            {"SMOO-Plus 0.6.0-pre", "03065ed4"},
-            {"SMOO-Plus SR-1.0.0", "552e8cb3"},
-            {"SMOO-Plus SR-1.0.0 (recomp fork)", "fe0c76d5"},
+        // written out here so the test doesn't take them from the table it checks. alias64k: its LibHakkun picks an RW
+        // alias address congruent to the source modulo 64 KB (only the recomp fork's build), which Windows needs.
+        static const struct {
+            const char *name, *sha8;
+            uint8_t sha256[32];
+            bool alias64k;
+        } RELEASES[] = {
+            {"SMOO-Plus 0.6.0-pre", "03065ed4",
+             {0x03, 0x06, 0x5e, 0xd4, 0x24, 0x08, 0xb9, 0xf6, 0x88, 0x55, 0x69, 0xcc, 0xef, 0x6a, 0x71, 0xae,
+              0x6c, 0x4f, 0x27, 0xd8, 0x78, 0x83, 0x4f, 0x4f, 0x3b, 0xcc, 0x9b, 0xd0, 0x7c, 0xf4, 0x5e, 0xd8}, false},
+            {"SMOO-Plus SR-1.0.0", "552e8cb3",
+             {0x55, 0x2e, 0x8c, 0xb3, 0x38, 0x9c, 0x04, 0xea, 0xe9, 0xdd, 0x28, 0xee, 0x47, 0x6c, 0x37, 0x76,
+              0x71, 0x19, 0x96, 0x01, 0x28, 0xb2, 0x53, 0x8b, 0x80, 0x0b, 0x4b, 0x6e, 0x84, 0x89, 0x38, 0x17}, false},
+            {"SMOO-Plus SR-1.0.0 (recomp fork)", "fe0c76d5",
+             {0xfe, 0x0c, 0x76, 0xd5, 0xcf, 0x54, 0x26, 0x3e, 0x29, 0xf0, 0xd9, 0x61, 0xa0, 0xaf, 0xdd, 0x39,
+              0x73, 0x54, 0x69, 0xfd, 0x60, 0xb2, 0x5e, 0x15, 0xb8, 0x3c, 0x0d, 0x45, 0x2d, 0x49, 0xb5, 0x9f}, true},
         };
+
+        // The OS rule (runtime/codemod.h codemod_runs_on, runtime/mods.h mods_code_state): Linux runs every known release;
+        // on Windows only the recomp fork's build can map its RW aliases (64 KB-congruent), so the official ones are
+        // refused there (MOD_CODE_NEEDS_OS) instead of dying at boot.
+        for (size_t r = 0; r < sizeof RELEASES / sizeof RELEASES[0]; r++) {
+            const CodeMod *cm = codemod_known(RELEASES[r].sha256);
+            check(cm != NULL && !strcmp(cm->name, RELEASES[r].name), "%s is a known code mod (%s)", RELEASES[r].name,
+                  cm ? cm->name : "no");
+            check(codemod_runs_on(cm, false), "%s runs on Linux", RELEASES[r].name);
+            check(codemod_runs_on(cm, true) == RELEASES[r].alias64k, "%s on Windows: %s", RELEASES[r].name,
+                  codemod_runs_on(cm, true) ? "runs (its aliases are 64 KB-congruent)"
+                                            : "refused (its aliases aren't 64 KB-congruent)");
+            check(mods_code_state(true, cm, false) == MOD_CODE_ACTIVE, "%s: ACTIVE on Linux", RELEASES[r].name);
+            check(mods_code_state(true, cm, true) == (RELEASES[r].alias64k ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_OS),
+                  "%s: %s on Windows", RELEASES[r].name, RELEASES[r].alias64k ? "ACTIVE" : "NEEDS_OS");
+            check(mods_code_state(false, cm, false) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, true) == MOD_CODE_NEEDS_GAME,
+                  "%s: NEEDS_GAME for other game files (on either OS)", RELEASES[r].name);
+        }
+        check(!codemod_runs_on(NULL, false) && !codemod_runs_on(NULL, true), "no mod: no code to run on either OS");
         const char *expect_name = getenv("CODEMOD_EXPECT");
         if (!expect_name || !*expect_name) expect_name = "SMOO-Plus 0.6.0-pre";
         const char *expect_sha8 = NULL;

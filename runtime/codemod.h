@@ -19,9 +19,14 @@ typedef struct {
     const char *manifest;  // its live sites, the generator's --sites (data/mods/: another worker makes it), "" = none yet
     uint64_t game_buildid;  // of main: CODEMOD_GAME_100_MAIN_BUILDID
     const char *game_name;  // "1.0.0"
+    bool alias64k;         // its LibHakkun picks RW aliases congruent to the source modulo 64 KB (Windows needs that)
 } CodeMod;
 
 const CodeMod *codemod_known(const uint8_t sha256[32]);  // NULL: not a known code mod
+// Can this known mod's code run on this OS: on Linux every one (a shared range is mapped anywhere); on Windows only one
+// whose LibHakkun picks an RW alias address congruent to the source modulo 64 KB (platform/windows_mem.c plat_alias: a
+// file mapping's view starts on a 64 KB boundary). False for NULL. (macOS: code mods are off in main.c.)
+bool codemod_runs_on(const CodeMod *cm, bool windows);
 
 // Could a known, switched-on code mod load this start - asked before the guest window is reserved (Windows: the window
 // has to be placeholders for the mod's RW aliases, and the reservation happens before codemod_scan). Reads files only:

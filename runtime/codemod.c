@@ -22,24 +22,28 @@ static const CodeMod KNOWN[] = {
     {"SMOO-Plus 0.6.0-pre",
      {0x03, 0x06, 0x5e, 0xd4, 0x24, 0x08, 0xb9, 0xf6, 0x88, 0x55, 0x69, 0xcc, 0xef, 0x6a, 0x71, 0xae,
       0x6c, 0x4f, 0x27, 0xd8, 0x78, 0x83, 0x4f, 0x4f, 0x3b, 0xcc, 0x9b, 0xd0, 0x7c, 0xf4, 0x5e, 0xd8},
-     "data/mods/smoo-plus/0.6.0-pre.json", CODEMOD_GAME_100_MAIN_BUILDID, "1.0.0"},
+     "data/mods/smoo-plus/0.6.0-pre.json", CODEMOD_GAME_100_MAIN_BUILDID, "1.0.0", false},
     // SR-1.0.0 (tag commit 5d625adb, speedrun-clean): the same subsdk4 is in its Switch and Emulator zips
     {"SMOO-Plus SR-1.0.0",
      {0x55, 0x2e, 0x8c, 0xb3, 0x38, 0x9c, 0x04, 0xea, 0xe9, 0xdd, 0x28, 0xee, 0x47, 0x6c, 0x37, 0x76,
       0x71, 0x19, 0x96, 0x01, 0x28, 0xb2, 0x53, 0x8b, 0x80, 0x0b, 0x4b, 0x6e, 0x84, 0x89, 0x38, 0x17},
-     "data/mods/smoo-plus/SR-1.0.0.json", CODEMOD_GAME_100_MAIN_BUILDID, "1.0.0"},
+     "data/mods/smoo-plus/SR-1.0.0.json", CODEMOD_GAME_100_MAIN_BUILDID, "1.0.0", false},
     // SR-1.0.0 built from our recomp fork (branch sr-1.0.0-recomp at 380f69d: the same release plus the first-boot fix;
     // its subsdk4 is that build's own, so it is a known mod of its own)
     {"SMOO-Plus SR-1.0.0 (recomp fork)",
      {0xfe, 0x0c, 0x76, 0xd5, 0xcf, 0x54, 0x26, 0x3e, 0x29, 0xf0, 0xd9, 0x61, 0xa0, 0xaf, 0xdd, 0x39,
       0x73, 0x54, 0x69, 0xfd, 0x60, 0xb2, 0x5e, 0x15, 0xb8, 0x3c, 0x0d, 0x45, 0x2d, 0x49, 0xb5, 0x9f},
-     "data/mods/smoo-plus/SR-1.0.0-recomp.json", CODEMOD_GAME_100_MAIN_BUILDID, "1.0.0"},
+     "data/mods/smoo-plus/SR-1.0.0-recomp.json", CODEMOD_GAME_100_MAIN_BUILDID, "1.0.0", true},
 };
 
 const CodeMod *codemod_known(const uint8_t sha256[32]) {
     for (size_t i = 0; i < sizeof KNOWN / sizeof KNOWN[0]; i++)
         if (!memcmp(KNOWN[i].sha256, sha256, 32)) return &KNOWN[i];
     return NULL;
+}
+
+bool codemod_runs_on(const CodeMod *cm, bool windows) {
+    return cm && (!windows || cm->alias64k);
 }
 
 #ifdef _WIN32  // (codemod_peek: only the Windows window asks, runtime/platform/windows_mem.c)
@@ -134,7 +138,8 @@ static bool mod_switched_off(const char *root, const char *top) {
     return off;
 }
 
-// A file's sha256 (the mod's whole NSO), against the known mods and the game they were built for.
+// A file's sha256 (the mod's whole NSO), against the known mods, the game they were built for and this OS (codemod_runs_on:
+// on Windows a mod whose aliases aren't 64 KB-congruent can't run, so its plain window is the right one).
 static bool subsdk4_is_known(const char *path, uint64_t game_id) {
     FILE *f = fopen(path, "rb");
     if (!f) return false;
@@ -149,7 +154,7 @@ static bool subsdk4_is_known(const char *path, uint64_t game_id) {
     nx_sha256(buf, (size_t)n, sha);
     free(buf);
     const CodeMod *cm = codemod_known(sha);
-    return cm && cm->game_buildid == game_id;
+    return cm && cm->game_buildid == game_id && codemod_runs_on(cm, true);  // (this file's code: _WIN32)
 }
 
 // mods/ searched like mods.c does: a subsdk4 in an exefs/, at most six folders down (the console layouts are five).
