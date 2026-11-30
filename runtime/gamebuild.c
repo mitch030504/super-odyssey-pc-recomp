@@ -128,6 +128,7 @@ typedef struct {
     bool zig;
     char inc[1100], entry[1100], hle[1100];  // headers the game code includes, tools/gamelib_entry.c, HLE names
     char hot[1100];  // runtime/hle/hot_functions.txt (the game functions that run: below), "" = none
+    char hlefuncs[1100];  // gamelib-src/hle_funcs.txt (gen.py --hle-funcs: a code mod's sdk), "" = none
 #ifdef _WIN32
     char implib[1100];  // the .exe's import library (the runtime functions the game code calls)
     char zig_rt[1100];  // the release's zig: its runtime built ahead of time (zig/rt, tools/zig_slim.sh), "" = none
@@ -165,6 +166,10 @@ static bool find_tools(Tools *t) {
         !rt_resource("gamelib-src" SEP "hle_symbols.txt", "runtime/hle/hle_symbols.txt", t->hle, sizeof t->hle))
         return false;
     if (!rt_resource("gamelib-src" SEP "hot_functions.txt", "runtime/hle/hot_functions.txt", t->hot, sizeof t->hot)) t->hot[0] = 0;
+    // The runtime's HLE_FUNC names (a code mod's sdk bodies, gen.py --hle-funcs): a package ships them, a checkout has
+    // none (it walks runtime/) - an older package does too, and gen.py then refuses a code mod's sdk rather than
+    // generating one that runs the console's SDK code.
+    if (!rt_resource("gamelib-src" SEP "hle_funcs.txt", NULL, t->hlefuncs, sizeof t->hlefuncs)) t->hlefuncs[0] = 0;
     char *s = strrchr(t->inc, '/'), *b = strrchr(t->inc, '\\');
     if (b > s) s = b;
     if (s) *s = 0;
@@ -872,6 +877,9 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
         add(&a, g->out);
         if (m->hle) { add(&a, "--hle"); add(&a, t.hle); }
         if (m->out0 && g_sites_arg[0]) { add(&a, "--sites"); add(&a, g_sites_arg); }
+        // (the runtime's HLE_FUNC names: this generator has no runtime/ next to it, and without them the mod's sdk
+        // bodies - nvnBootstrapLoader first - would be the console's code against the runtime's stubs)
+        if (m->out0 && !strcmp(m->name, "sdk") && t.hlefuncs[0]) { add(&a, "--hle-funcs"); add(&a, t.hlefuncs); }
         if (m->codemod) add(&a, "--br-all");
         g->p = spawn_proc(a.v, g->log, true);
         args_free(&a);

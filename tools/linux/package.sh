@@ -50,6 +50,8 @@ mkdir "$U/gamelib-src"
 cp "$P/bin/bsdtar" "$U/"
 cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
    runtime/hle/hot_functions.txt "$U/gamelib-src/"
+# (gen.py --hle-funcs: a code mod's sdk gets the runtime's HLE bodies; this generator has no runtime/ next to it)
+python3 tools/hle_funcs.py runtime "$U/gamelib-src/hle_funcs.txt"
 cp tools/linux/AppRun "$APPDIR/" && chmod +x "$APPDIR/AppRun"
 cp recomplauncher.json "$APPDIR/"  # (RecompLauncher reads /recomplauncher.json from the AppImage)
 cp tools/linux/superodysseyrecomp.desktop "$APPDIR/"

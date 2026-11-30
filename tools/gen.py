@@ -1,12 +1,17 @@
 """Generate C for a whole NSO module.
 
 Usage: gen.py <name> <nso> <base> <outdir> [--hle hle_symbols.txt] [--chunk N] [--simd asm|c] [--sites manifest.json]
+        [--hle-funcs hle_funcs.txt]
 
 --simd: FP/SIMD/CRC32 as AArch64 inline asm (default on arm64 hosts) or portable C (default elsewhere).
 
 --sites: the live sites a code mod writes into this module (data/mods/smoo-plus/<release>.json; docs/SMOO-PLUS-PORT.md,
 section 4): the module's entries in the manifest's "sites", checked in the generated code against the word the game code
 has there. Without it the output is exactly what it was.
+
+--hle-funcs: the runtime's HLE_FUNC names, one per line (tools/hle_funcs.py writes the packages' gamelib-src/hle_funcs.txt;
+a checkout has runtime/ next to tools/ and needs no file). A code mod's sdk gets those bodies from the runtime
+(runtime/hle/hle.h), which it finds itself; without the names next to a packaged generator it used to get none.
 """
 import argparse
 import bisect
@@ -24,6 +29,7 @@ import unicorn as uc
 from unicorn import arm64_const as A
 
 from analyze import eh_frame_functions
+from hle_funcs import hle_func_names, read_names as read_hle_funcs
 from lifter import Insn, Lifter, Unsupported, bits, emit_asm_batch, hx, sext
 from nso import Nso, R_AARCH64_RELATIVE
 
@@ -798,6 +804,7 @@ def main():
                     default='asm' if platform.machine().lower() in ('arm64', 'aarch64') else 'c')
     ap.add_argument('--br-all', action='store_true')  # every br: any instruction of its function (a code mod's module)
     ap.add_argument('--sites')  # a code mod's manifest: this module's live sites (data/mods/smoo-plus/*.json)
+    ap.add_argument('--hle-funcs')  # the runtime's HLE_FUNC names (a packaged build: gamelib-src/hle_funcs.txt)
     args = ap.parse_args()
 
     t0 = time.time()
@@ -829,15 +836,29 @@ def main():
     # code mod finds the SDK's functions itself (LibHakkun's symbol database) and calls their bodies - nn::nifm's, NVN's
     # bootstrap, swkbd's - which would run the console's code against services the runtime only stubs.
     if m.sites and args.name == 'sdk':
-        names = set()
-        rt = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runtime')
-        for root, _, files in os.walk(rt):
-            for f in files:
-                if f.endswith('.c'):
-                    names.update(re.findall(r'HLE_FUNC\("([^"]+)"', open(os.path.join(root, f), errors='replace').read()))
+        # (the names: --hle-funcs, which a packaged build ships as gamelib-src/hle_funcs.txt - there is no runtime/ next
+        # to its generator; else the checkout's runtime/, as before)
+        if args.hle_funcs:
+            try:
+                names = set(read_hle_funcs(args.hle_funcs))
+            except OSError as e:
+                print(f'{args.name}: --hle-funcs {args.hle_funcs}: {e}', file=sys.stderr)
+                sys.exit(1)
+            where = args.hle_funcs
+        else:
+            rt = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'runtime')
+            names = set(hle_func_names(rt))
+            where = os.path.normpath(rt)
         # (only the families a code mod calls that the SDK's own start-up doesn't: nifm's network state, swkbd's
         # keyboard, NVN's bootstrap - replacing every HLE_FUNC body hangs the SDK's init in its own internal calls)
         mod_calls = ('_ZN2nn4nifm', '_ZN2nn5swkbd', 'nvnBootstrapLoader', 'nvnDeviceGetProcAddress')
+        if not any(name.startswith(mod_calls) for name in names):
+            # (an empty list is the old bug: the library's SDK bodies run the console's code and the mod aborts at boot)
+            print(f'{args.name}: a code mod\'s sdk needs the runtime\'s HLE_FUNC names (nn::nifm, nn::swkbd,'
+                  f' nvnBootstrapLoader, nvnDeviceGetProcAddress) and {where} has none: a package ships them as'
+                  f' gamelib-src/hle_funcs.txt (--hle-funcs <file>, made by tools/hle_funcs.py); a checkout has'
+                  f' runtime/ next to tools/', file=sys.stderr)
+            sys.exit(1)
         for name, info, shndx, value, size in m.nso.syms:
             if shndx and name in names and name.startswith(mod_calls) and args.base + value not in hle:
                 m.hle_dyn[args.base + value] = name

@@ -454,6 +454,15 @@ test-codemod-sites: $(CODEMOD_SITES_TEST)
 	$(CODEMOD_SITES_TEST)
 endif
 
+# A code mod's sdk needs the runtime's HLE_FUNC bodies (tools/hle_funcs.py): a package has no runtime/ next
+# to its generator, so it ships the names as gamelib-src/hle_funcs.txt and gen.py reads them (--hle-funcs).
+# The check: the script's list is gen.py's walk, and gen.py on the real sdk with --sites, run from a copy of
+# tools/ that has no ../runtime, writes the mod's nvnBootstrapLoader body as the runtime's - and refuses
+# without the file instead of writing a library whose SDK bodies are the console's.
+.PHONY: test-hle-funcs
+test-hle-funcs:
+	$(PY) tools/test_hle_funcs.py
+
 # A code mod's OS edges (runtime/rtld.c's module list and nodes, runtime/platform/linux.c's shared pages and their RW
 # aliases, runtime/kernel.c's GetInfo 65001 and svc 0x74/0x75, runtime/dispatch.c's trampoline resolver:
 # docs/SMOO-PLUS-PORT.md, section 3). tests/codemod_os_test.c runs them on real NSOs, read-only - the release's
@@ -612,6 +621,7 @@ dist:
 	cp -R build/zig-slim "$(DIST)/zig"
 	cp runtime/cpu.h runtime/simd.h runtime/simd_fp.h runtime/gamelib.h tools/gamelib_entry.c runtime/hle/hle_symbols.txt \
 	    runtime/hle/hot_functions.txt "$(DIST)/gamelib-src/"
+	$(GEN_VPY) tools/hle_funcs.py runtime "$(DIST)/gamelib-src/hle_funcs.txt"  # (gen.py --hle-funcs: a code mod's sdk bodies)
 	cp runtime/nvn/vulkan/known_programs.txt third_party/imgui/misc/fonts/Roboto-Medium.ttf data/pipeline-seed.bin.zst data/shader-variants.bin data/shader-fills.bin data/prep-index.bin 	    README.md LICENSE recomplauncher.json "$(DIST)/"  # (recomplauncher.json: RecompLauncher's setup, next to the exe)
 	mkdir -p "$(DIST)/lang" && cp runtime/ui/lang/*.txt "$(DIST)/lang/"  # (the menu's translations: runtime/ui/i18n.mm)
 	mkdir -p "$(DIST)/data/mods/smoo-plus" && cp data/mods/smoo-plus/*.json "$(DIST)/data/mods/smoo-plus/"  # (the code mods' manifests: runtime/codemod.c codemod_manifest_path)
