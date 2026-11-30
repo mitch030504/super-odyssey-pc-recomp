@@ -805,7 +805,7 @@ static uint32_t be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint3
 typedef struct {
     char name[256];
     int naddr;
-    uint32_t addr[8];  // as inet_ntop takes them (libnx: s_addr = ntohl(bytes viewed as u32); here the address's bytes)
+    uint32_t addr[8];  // as inet_ntop takes them (the SDK: s_addr = ntohl(the 4 bytes as a u32), so they're sent reversed)
 } HostEnt;
 
 static bool decode_hostent(const uint8_t *buf, size_t size, HostEnt *he) {
@@ -824,7 +824,10 @@ static bool decode_hostent(const uint8_t *buf, size_t size, HostEnt *he) {
     p += 4;
     if (count > 8 || (size_t)(p - buf) + 4 * count > size) return false;
     he->naddr = (int)count;
-    for (uint32_t i = 0; i < count; i++, p += 4) memcpy(&he->addr[i], p, 4);  // (network order: inet_ntop's input)
+    for (uint32_t i = 0; i < count; i++, p += 4) {  // (sent byte-reversed: the SDK reads it with ntohl; network order here)
+        uint8_t *a = (uint8_t *)&he->addr[i];
+        a[0] = p[3], a[1] = p[2], a[2] = p[1], a[3] = p[0];
+    }
     return true;
 }
 

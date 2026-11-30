@@ -12,6 +12,8 @@
 #                 (default build/sr/odyssey_game.so)
 #   EXTRA_A / EXTRA_B   more environment for each client (e.g. EXTRA_A='ODYSSEY_WARP=CapWorldHomeStage::2@700')
 #   PLACE_A       ODYSSEY_TEST_PLACE for A (default: the flag at frame 1200)
+#   ASK_SERVER=1  drop the mod's saved server (save/sdcard/SMOO-Plus/settings.byml) from the run copies, so the mod asks
+#                 and gets SERVER (e.g. SERVER='piplup.smoo.it;1028' for a public smoo.it server)
 set -u
 OUT=$1
 CK=$(pwd)
@@ -24,6 +26,7 @@ mkdir -p "$OUT"
 for R in "$SR_A" "$SR_B"; do
   rm -rf "$R/runs/$RUN" "$R/build/frames"; mkdir -p "$R/runs/$RUN/save" "$R/build/frames"
   cp -r "$R/save/." "$R/runs/$RUN/save/"
+  [ "${ASK_SERVER:-0}" = 1 ] && rm -f "$R/runs/$RUN/save/sdcard/SMOO-Plus/settings.byml"
 done
 python3 -I tools/smoo/modlog.py "$OUT/modlog" & LP=$!
 sleep 1

@@ -9,8 +9,9 @@
 //
 // Hostent (GetHostByNameRequest / GetHostByAddrRequest, [and their WithOptions forms]):
 //   h_name with its NUL, the alias count (u32 BE), the aliases (each with its NUL), h_addrtype (u16 BE: 2),
-//   h_length (u16 BE: 4), the address count (u32 BE), then the addresses: 4 bytes each, the address's bytes as stored,
-//   which libnx reads as a u32 and byte-swaps (ntohl) - the network order it hands on.
+//   h_length (u16 BE: 4), the address count (u32 BE), then the addresses: 4 bytes each, byte-reversed - the SDK reads
+//   each as a u32 and byte-swaps it (ntohl) into the in_addr (seen live: sent as stored, a smoo.it server's address was
+//   dialled reversed).
 // Addrinfo chain (GetAddrInfoRequest / GetAddrInfoRequestWithOptions):
 //   per entry the 0xBEEFCAFE magic, ai_flags, ai_family, ai_socktype, ai_protocol, ai_addrlen (u32 BE each), then
 //   ai_addr (its ai_addrlen bytes; sockaddr_in for IPv4: sin_len, sin_family, sin_port, addr[4], 8 zeroes - Nintendo
@@ -163,7 +164,10 @@ static long serialize_hostent(uint8_t *out, size_t room, const Lookup *l) {
     put_be16(&p, 2);  // h_addrtype: AF_INET
     put_be16(&p, 4);  // h_length
     put_be32(&p, (uint32_t)l->naddr);
-    for (int i = 0; i < l->naddr; i++) memcpy(p, l->addr[i], 4), p += 4;
+    // (byte-reversed, as in the addrinfo chain below: the SDK reads each address as a big-endian u32 and stores it with
+    // ntohl, so bytes sent as stored came out reversed - piplup.smoo.it 87.106.63.108 was dialled as 108.63.106.87)
+    for (int i = 0; i < l->naddr; i++, p += 4)
+        for (int k = 0; k < 4; k++) p[k] = l->addr[i][3 - k];
     return (long)(p - out);
 }
 
