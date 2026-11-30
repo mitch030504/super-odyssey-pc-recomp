@@ -361,6 +361,20 @@ $(BSD_TEST): $(BSD_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtim
 test-bsd: $(BSD_TEST)
 	$(BSD_TEST)
 
+# ssl's IPC trace (runtime/services/ssl.c, ODYSSEY_SSL_TRACE): tests/ssl_trace_test.c drives ISslService, ISslContext
+# and ISslConnection directly - the objects, what the commands set, the trace stub's handshake error, and (in a forked
+# child, because the switch is read once) the generic stub's answer with the trace off. No game files, no network.
+SSL_TRACE_TEST := $(B)/test_ssl_trace$(if $(filter windows,$(PLATFORM)),.exe)
+$(SSL_TRACE_TEST): tests/ssl_trace_test.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c runtime/ipc.h \
+		runtime/kernel.h runtime/hle.h runtime/rt.h runtime/cpu.h runtime/platform.h runtime/nxcrypto.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-o $@ tests/ssl_trace_test.c runtime/services/ssl.c runtime/ipc.c runtime/nxcrypto.c -lpthread
+
+.PHONY: test-ssl-trace
+test-ssl-trace: $(SSL_TRACE_TEST)
+	$(SSL_TRACE_TEST)
+
 # The account nickname setting (runtime/settings.c settings_player_name; the menu's Mods tab, Player name):
 # tests/settings_player_name_test.c includes settings.c itself (its read-once values started over between checks) -
 # the 32-byte UTF-8 cut, ODYSSEY_PLAYER_NAME > the setting > Link, the ini line's round trip. Writes in a temporary folder.
