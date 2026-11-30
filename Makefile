@@ -453,6 +453,22 @@ $(SSL_SERVICE_TEST): $(SSL_SERVICE_TEST_SRC) runtime/services/bsd.h runtime/net/
 .PHONY: test-ssl-service
 test-ssl-service: $(SSL_SERVICE_TEST)
 	ODYSSEY_ONLINE=1 ODYSSEY_NEXTENDO=1 $(SSL_SERVICE_TEST)
+# The Nextendo BAAS id_token (runtime/net/idtoken.c) and acc's Nextendo path (runtime/services/acc.c; docs/NEXTENDO.md,
+# B4): tests/acc_idtoken_test.c builds a token with a generated key and checks every claim and the RS256 signature,
+# the key/ids files, and the acc / IAsyncContext handlers directly - the cache, a changed nx2 or tv, no provider,
+# provider false, an unknown display version, and Nextendo off. No network and no game files.
+ACC_IDTOKEN_TEST_SRC := tests/acc_idtoken_test.c runtime/services/acc.c runtime/net/idtoken.c
+ACC_IDTOKEN_TEST := $(B)/test_acc_idtoken$(if $(filter windows,$(PLATFORM)),.exe)
+$(ACC_IDTOKEN_TEST): $(ACC_IDTOKEN_TEST_SRC) runtime/services/acc.h runtime/net/idtoken.h runtime/hle.h runtime/ipc.h \
+		runtime/kernel.h runtime/cpu.h runtime/rt.h runtime/platform.h runtime/settings.h runtime/paths.h $(MBEDTLS_OBJ)
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Itests -Iruntime \
+		-Ithird_party/mbedtls/include $(OSFLAGS) -o $@ $(ACC_IDTOKEN_TEST_SRC) $(MBEDTLS_OBJ) \
+		$(if $(filter windows,$(PLATFORM)),-lws2_32 -lbcrypt,) -lpthread
+
+.PHONY: test-acc-idtoken
+test-acc-idtoken: $(ACC_IDTOKEN_TEST)
+	$(ACC_IDTOKEN_TEST)
 
 # The account nickname setting (runtime/settings.c settings_player_name; the menu's Mods tab, Player name):
 # tests/settings_player_name_test.c includes settings.c itself (its read-once values started over between checks) -
