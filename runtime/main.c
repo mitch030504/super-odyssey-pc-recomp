@@ -175,11 +175,22 @@ static void boot(const char *root) {
     // library (odyssey_game-<its hash>.<ext>, runtime/codemod.h) is a developer build - `make codemod` (README) - not
     // something the game builds for the player yet. Without it there is no subsdk4 either: the mod's hooks aren't in
     // the game code this run.
-#ifndef __linux__
-    // (a code mod needs shared pages for LibHakkun's RW aliases: platform/linux.c only so far)
+#ifdef __APPLE__
+    // (a code mod needs shared pages for LibHakkun's RW aliases: platform/linux.c and platform/windows_mem.c have them)
     if (codemod_state()->mod) {
-        LOG("[codemod] %s: code mods run on Linux only for now: running without the mod\n", codemod_state()->mod->name);
+        LOG("[codemod] %s: code mods run on Linux and Windows for now: running without the mod\n", codemod_state()->mod->name);
         codemod_off();
+    }
+#elif defined(_WIN32)
+    // (Windows maps the aliases only with the window in placeholder mode: platform/windows_mem.c; an older Windows
+    // without VirtualAlloc2 / MapViewOfFile3 got the plain window, and the mod can't run - as on macOS)
+    {
+        extern bool win_guest_placeholders(void);  // runtime/platform/windows_mem.c
+        if (codemod_state()->mod && !win_guest_placeholders()) {
+            LOG("[codemod] %s: this Windows can't map a page twice (VirtualAlloc2 / MapViewOfFile3 need Windows 10 "
+                "1803): running without the mod\n", codemod_state()->mod->name);
+            codemod_off();
+        }
     }
 #endif
     if (!gamelib_is_modded() && codemod_state()->mod) {

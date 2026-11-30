@@ -95,7 +95,8 @@ CODEMOD_MODS  := $(if $(wildcard $(GEN)/main-modded/*.c),main) $(if $(wildcard $
 CODEMOD_SUBSDK0 := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(wildcard $(GEN)/subsdk0/*.c)))
 CODEMOD_ENTRY   := $(B)/obj/codemod/gamelib_entry.o
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
-            $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c
+            $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c \
+            $(if $(filter windows,$(PLATFORM)),runtime/platform/windows_mem.c)
 RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/hle/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) \
             $(wildcard runtime/nvn/maxwell/*.h) $(wildcard runtime/nvn/vulkan/*.h) $(wildcard runtime/ui/*.h)
 UI_SRC   := $(wildcard runtime/ui/*.mm)
@@ -404,6 +405,27 @@ $(SETTINGS_NAME_TEST): tests/settings_player_name_test.c runtime/settings.c runt
 .PHONY: test-settings-player-name
 test-settings-player-name: $(SETTINGS_NAME_TEST)
 	$(SETTINGS_NAME_TEST)
+
+# The Windows guest window (runtime/platform/windows_mem.c: placeholders, a section's pages mapped at a module's address
+# and again as a code mod's RW alias). Linux host only: mingw-w64 compiles it, Wine runs it (WINE=... for Proton-GE's).
+WIN_CC ?= x86_64-w64-mingw32-gcc
+WINE   ?= wine
+# (a throwaway Wine prefix for the test)
+WIN_PREFIX ?= $(CURDIR)/build/wineprefix
+WIN_ALIAS_TEST := build/win_alias_test.exe
+$(WIN_ALIAS_TEST): tests/win_alias_test.c runtime/platform/windows_mem.c runtime/platform.h
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O1 -g -std=c11 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S -DWIN32_LEAN_AND_MEAN \
+		-DNOMINMAX -Iruntime -Iruntime/nvn -o $@ tests/win_alias_test.c runtime/platform/windows_mem.c
+
+.PHONY: test-win-alias
+ifeq ($(PLATFORM),linux)
+test-win-alias: $(WIN_ALIAS_TEST)
+	WINEPREFIX="$(WIN_PREFIX)" WINEDEBUG=-all "$(WINE)" $(WIN_ALIAS_TEST)
+else
+test-win-alias:
+	@echo "test-win-alias: a Linux host (mingw-w64 and Wine)"; exit 2
+endif
 
 # Code mods' live sites (runtime/codemod_sites.c; docs/SMOO-PLUS-PORT.md, section 4): tests/codemod_sites_test.c - the
 # words a mod writes, each checked (registers against Unicorn, an emulator; a CMP's flags against the encoding; the jumps

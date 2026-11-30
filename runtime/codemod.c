@@ -2,13 +2,18 @@
 #include "codemod.h"
 
 #include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "gamelib.h"
 #include "gamelib_cpu.h"  // gamelib_id (the modded library's id)
+#include "nxcrypto.h"     // nx_sha256 (codemod_peek: a mod's identity)
 #include "paths.h"        // rt_data_root
 
 // Known code mods, by the sha256 of the whole file (their NSO build id is all zeros, so it identifies nothing). A mod
@@ -30,6 +35,159 @@ const CodeMod *codemod_known(const uint8_t sha256[32]) {
         if (!memcmp(KNOWN[i].sha256, sha256, 32)) return &KNOWN[i];
     return NULL;
 }
+
+#ifdef _WIN32  // (codemod_peek: only the Windows window asks, runtime/platform/windows_mem.c)
+// ---- the window's reservation (a code mod's pages have to be mapped twice)
+// On Windows the guest window only takes a section's view where a 64 KB placeholder was reserved before anything was
+// mapped there (platform/windows_mem.c plat_share), and the reservation is made in main.c's constructor - before main
+// has resolved the data root (rt_paths_init) or scanned the mods (codemod_scan). So the reservation asks this cheaper
+// question instead: a known code mod's subsdk4, switched on and for these game files, in one of the places the data root
+// can be. It reads files only; false leaves the plain window exactly as it is without a code mod.
+static bool path_is_dir(const char *p) {
+    struct stat sb;
+    return stat(p, &sb) == 0 && S_ISDIR(sb.st_mode);
+}
+
+static bool path_is_file(const char *p) {
+    struct stat sb;
+    return stat(p, &sb) == 0 && !S_ISDIR(sb.st_mode);
+}
+
+static void root_add(char roots[][1024], int *n, int max, const char *dir) {
+    if (!dir || !*dir || *n >= max) return;
+    for (int i = 0; i < *n; i++)
+        if (!strcmp(roots[i], dir)) return;
+    snprintf(roots[(*n)++], 1024, "%s", dir);
+}
+
+// Where the data root can be at this point, as rt_paths_init will pick it (runtime/paths.h): ODYSSEY_DATA_ROOT,
+// RecompLauncher's folder, the working directory, the executable's folder and its parent (a build/ folder's ../), and
+// the installer's choice in data-folder.txt next to the exe.
+static int data_roots(char roots[][1024], int max) {
+    int n = 0;
+    root_add(roots, &n, max, getenv("ODYSSEY_DATA_ROOT"));
+    root_add(roots, &n, max, getenv("RECOMPLAUNCHER_DATA"));
+    char cwd[1024];
+    if (getcwd(cwd, sizeof cwd)) root_add(roots, &n, max, cwd);
+    char exe[1024];
+    if (plat_exe_path(exe, sizeof exe)) {
+        char *s = strrchr(exe, '/'), *b = strrchr(exe, '\\');
+        if (b > s) s = b;
+        if (s) *s = 0;
+        root_add(roots, &n, max, exe);
+        char up[1100];
+        snprintf(up, sizeof up, "%s/..", exe);
+        root_add(roots, &n, max, up);
+        snprintf(up, sizeof up, "%s/%s", exe, DATA_FOLDER_FILE);
+        FILE *f = fopen(up, "rb");
+        char named[1024] = "";
+        if (f) {
+            if (!fgets(named, sizeof named, f)) named[0] = 0;
+            fclose(f);
+            named[strcspn(named, "\r\n")] = 0;
+        }
+        root_add(roots, &n, max, named);
+    }
+    return n;
+}
+
+// main's build id (the NSO's bytes 0x40..0x47, big endian: mods.c game_matches's).
+static bool main_build_id(const char *root, uint64_t *id) {
+    char path[1100];
+    snprintf(path, sizeof path, "%s/extracted/exefs/main", root);
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    uint8_t h[0x48];
+    bool ok = fread(h, 1, sizeof h, f) == sizeof h && !memcmp(h, "NSO0", 4);
+    fclose(f);
+    if (!ok) return false;
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v = v << 8 | h[0x40 + i];
+    *id = v;
+    return true;
+}
+
+// The mod's folder in settings.ini's mod_off: its id relative to mods/ ("<top>/romfs", the folder its romfs/ and exefs/
+// are in: mods.c). Any entry under the first folder the scan found counts, for the console layouts too.
+static bool mod_switched_off(const char *root, const char *top) {
+    char path[1100];
+    const char *env = getenv("ODYSSEY_SETTINGS");
+    if (env && *env) snprintf(path, sizeof path, "%s", env);
+    else snprintf(path, sizeof path, "%s/settings.ini", root);
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    size_t n = strlen(top);
+    bool off = false;
+    char line[600];
+    while (fgets(line, sizeof line, f)) {
+        char key[64], val[512];
+        if (sscanf(line, " %63[^= ] = %511[^\r\n]", key, val) != 2) continue;
+        if (!strcmp(key, "mod_off") && !strncmp(val, top, n) && (val[n] == 0 || val[n] == '/')) off = true;
+    }
+    fclose(f);
+    return off;
+}
+
+// A file's sha256 (the mod's whole NSO), against the known mods and the game they were built for.
+static bool subsdk4_is_known(const char *path, uint64_t game_id) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return false; }
+    long n = ftell(f);
+    if (n <= 0 || (uint64_t)n > SUBSDK4_MAX) { fclose(f); return false; }
+    uint8_t *buf = malloc((size_t)n);
+    bool ok = buf && fseek(f, 0, SEEK_SET) == 0 && fread(buf, 1, (size_t)n, f) == (size_t)n;
+    fclose(f);
+    if (!ok) { free(buf); return false; }
+    uint8_t sha[32];
+    nx_sha256(buf, (size_t)n, sha);
+    free(buf);
+    const CodeMod *cm = codemod_known(sha);
+    return cm && cm->game_buildid == game_id;
+}
+
+// mods/ searched like mods.c does: a subsdk4 in an exefs/, at most six folders down (the console layouts are five).
+static bool mods_have_subsdk4(const char *mods, const char *rel, int depth, const char *root, uint64_t game_id,
+                              const char *top) {
+    DIR *d = opendir(mods);
+    if (!d) return false;
+    bool found = false;
+    struct dirent *e;
+    while (!found && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char path[1400], r[1024];
+        snprintf(path, sizeof path, "%s/%s", mods, e->d_name);
+        snprintf(r, sizeof r, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
+        if (!path_is_dir(path)) continue;
+        const char *dir_top = top ? top : e->d_name;  // (the folder a mod's romfs/ and exefs/ are in)
+        if (!strcasecmp(e->d_name, "exefs")) {
+            char sub[1450];
+            snprintf(sub, sizeof sub, "%s/subsdk4", path);
+            if (path_is_file(sub) && !mod_switched_off(root, dir_top) && subsdk4_is_known(sub, game_id)) {
+                found = true;
+                break;
+            }
+        }
+        if (depth < 6) found = mods_have_subsdk4(path, r, depth + 1, root, game_id, dir_top);
+    }
+    closedir(d);
+    return found;
+}
+
+bool codemod_peek(void) {
+    char roots[8][1024];
+    int n = data_roots(roots, 8);
+    for (int i = 0; i < n; i++) {
+        char mods[1100];
+        snprintf(mods, sizeof mods, "%s/mods", roots[i]);
+        if (!path_is_dir(mods)) continue;
+        uint64_t game_id;
+        if (!main_build_id(roots[i], &game_id)) continue;
+        if (mods_have_subsdk4(mods, "", 0, roots[i], game_id, NULL)) return true;
+    }
+    return false;
+}
+#endif  // _WIN32
 
 // (runtime/mods.c: the mods in mods/ and which one applies; the base here, from the game files)
 bool mods_codemod_scan(CodeModState *state);

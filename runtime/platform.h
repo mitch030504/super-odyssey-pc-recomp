@@ -34,8 +34,9 @@ int plat_protect(uint64_t addr, uint64_t size, int prot);  // 0 on success
 // Shared memory behind a guest range, and the aliases of it a code mod writes through (svcMapProcessMemory, kernel.c;
 // docs/SMOO-PLUS-PORT.md, section 3). A code mod's LibHakkun maps an RW alias of every module's .text and .rodata and
 // writes the game's code through it; a write through the alias must be the code at the original address (the multiply
-// lifted copies of it check the words there, runtime/codemod_sites.c). Only Linux has it: elsewhere they return false
-// and the code mod doesn't load (the game runs vanilla).
+// lifted copies of it check the words there, runtime/codemod_sites.c). Linux has it (shared mappings); Windows has it with
+// the window reserved as 64 KB placeholders (platform/windows_mem.c; plain Windows would return false). On macOS they
+// return false and the code mod doesn't load (the game runs vanilla).
 // [addr, addr+size): SHARED, zeroed pages instead of the window's private ones (the range is inside the guest window;
 // before the image is copied in).
 bool plat_share(uint64_t addr, uint64_t size);

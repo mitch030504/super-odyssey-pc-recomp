@@ -23,6 +23,11 @@ typedef struct {
 
 const CodeMod *codemod_known(const uint8_t sha256[32]);  // NULL: not a known code mod
 
+// Could a known, switched-on code mod load this start - asked before the guest window is reserved (Windows: the window
+// has to be placeholders for the mod's RW aliases, and the reservation happens before codemod_scan). Reads files only:
+// a known subsdk4 for these game files in a folder the data root can be. False: the plain window, as without a mod.
+bool codemod_peek(void);
+
 // ---- where subsdk4 is in memory
 // On the console it lies between subsdk0 and sdk: rtld loads main, subsdk0, subsdk4, sdk, and LibHakkun sorts the module
 // list by base, where index 0 is rtld, 1 is main and the last is the sdk - so the mod has to be before the sdk, not after
