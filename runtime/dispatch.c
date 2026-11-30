@@ -106,9 +106,31 @@ void *hle_alloc(uint64_t size) {
     return (void *)a;
 }
 
+// The modules a library has to have, in order: main, subsdk0 (Odyssey's multimedia library: a library made with it), and
+// sdk; subsdk4 (a code mod) between subsdk0 and sdk when one runs (loader.c's order, gamebuild.c's GEN_MODS)
+static int module_order(const char *name) {
+    return !strcmp(name, "main") ? 0 : !strcmp(name, "subsdk0") ? 1 : !strcmp(name, "subsdk4") ? 2 : !strcmp(name, "sdk") ? 3 : -1;
+}
+
 void dispatch_init(void) {  // (after gamelib_load and loader_load)
     const GameLibTables *g = gamelib_tables();
     ntables = 0;
+    // The library and what's loaded have to be the same set of modules: the code mod (subsdk4) runs exactly when the
+    // library has it (it was built with the mod: its .id says which, gamelib.c), and nothing else is one or the other's
+    // alone. Without a code mod, that is the vanilla library and main, subsdk0 and sdk, as before.
+    for (uint32_t i = 0; i < g->nmodules; i++)
+        if (module_order(g->modules[i].name) < 0) FATAL("the game code has an unknown module %s\n", g->modules[i].name);
+    bool modded = false;
+    for (uint32_t k = 0; k < g->nmodules; k++) modded |= !strcmp(g->modules[k].name, "subsdk4");
+    if (modded != (loader_module("subsdk4") != NULL)) {
+        if (modded) FATAL("the game code has subsdk4 (a code mod's) but subsdk4 isn't loaded (rebuild it: make gen && make)\n");
+        FATAL("the code mod's game code isn't built (rebuild it: make gen && make)\n");
+    }
+    for (int i = 0; i < g_nmodules; i++) {
+        bool found = false;
+        for (uint32_t k = 0; k < g->nmodules; k++) found |= !strcmp(g->modules[k].name, g_modules[i].name);
+        if (!found) FATAL("no game code for exefs/%s (make gen && make)\n", g_modules[i].name);
+    }
     for (uint32_t i = 0; i < g->nmodules; i++) {
         const GameLibModule *gm = &g->modules[i];
         uint64_t n = *gm->count;
@@ -118,11 +140,6 @@ void dispatch_init(void) {  // (after gamelib_load and loader_load)
         if (!n || gm->addrs[0] < m->base + m->text_off || gm->addrs[n - 1] >= m->base + m->text_off + m->text_size)
             FATAL("the game code's %s isn't from the loaded %s (rebuild it: make gen && make)\n", gm->name, m->name);
         tables[ntables++] = (FnTable){gm->addrs, gm->fns, n, gm->addrs[0], gm->addrs[n - 1]};
-    }
-    for (int i = 0; i < g_nmodules; i++) {
-        bool found = false;
-        for (uint32_t k = 0; k < g->nmodules; k++) found |= !strcmp(g->modules[k].name, g_modules[i].name);
-        if (!found) FATAL("no game code for exefs/%s (make gen && make)\n", g_modules[i].name);
     }
 }
 

@@ -230,7 +230,8 @@ static void rom_check_version(void) {
              "of a later update (%d files; 1.0.0's romfs has 4,636). The game crashes at the title screen this way.\n\n"
              "Extract the game again from one version: the base game 1.0.0 alone, or 1.4.1 (the base game with the 1.4.1 "
              "update applied, code and romfs).\n\nThen delete the folder \"extracted\" in %s and start Super Odyssey PC "
-             "Recomp again: the setup asks for the game files again.",
+             "Recomp again: the setup asks for the game files again, and builds the game code (a code mod on: it needs "
+             "1.0.0, so it doesn't run with 1.4.1).",
              rom_nfiles, rt_data_root());
     rt_fail(msg);
 }

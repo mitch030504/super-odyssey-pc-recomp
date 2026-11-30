@@ -1938,13 +1938,15 @@ static void tab_audio(void) {
     opt_end();
 }
 
-// Mods (runtime/mods.h): the folders in mods/ with game files, each on or off (applies the next time the game starts).
+// Mods (runtime/mods.h): the folders in mods/ with game files, each on or off (applies the next time the game starts);
+// a known code mod (runtime/codemod.h) runs as the game's fourth module - one at a time, 1.0.0 only.
 static void tab_mods(float scale) {
     const char *how = "Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch "
                       "emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. "
-                      "If two mods change the same file, the one higher in the list wins.\n\nCode mods (exefs: IPS / "
-                      "pchtxt patches, Super Mario Odyssey: Online) can't be used: the game code is recompiled from the "
-                      "original game on your PC.";
+                      "If two mods change the same file, the one higher in the list wins.\n\nCode mods: some are built "
+                      "for this version of " RT_APP_NAME " (Super Mario Odyssey: Online 0.6.0-pre, game 1.0.0) and run "
+                      "like the game's own; other code patches (IPS / pchtxt) can't be used: the game code is recompiled "
+                      "from the original game on your PC.";
     opt_begin("##mods", scale);
     int n = mods_count();
     opt_section(mods_changed() ? "Mods - restart the game to apply" : "Mods");
@@ -1956,10 +1958,33 @@ static void tab_mods(float scale) {
         const ModInfo *m = mods_get(i);
         char d[1600];
         int k = snprintf(d, sizeof d, "mods/%s\n\n", m->id);
+        bool code = m->code_state != MOD_CODE_NONE;
+        if (code) {
+            if (m->code_state == MOD_CODE_ACTIVE) {
+                k += snprintf(d + k, sizeof d - k, "A code mod: %s, for game 1.0.0.\n\n", m->code_name);
+                if (m->code_blocked)
+                    k += snprintf(d + k, sizeof d - k, "Another code mod is on, and only one can run: while both are on, "
+                                  "neither does. Switch one off.\n\n");
+                else
+                    k += snprintf(d + k, sizeof d - k, "%s\n\n", m->on ? "Its code runs with the game's."
+                                                                          : "Its code is off.");
+            } else if (m->code_state == MOD_CODE_NEEDS_GAME) {
+                k += snprintf(d + k, sizeof d - k, "A code mod: %s. It needs game 1.0.0, and these game files are "
+                              "another version, so it can't run.\n\n", m->code_name);
+            } else if (m->code_state == MOD_CODE_OTHER) {
+                k += snprintf(d + k, sizeof d - k, "A code mod, but not one this version can run (only subsdk4, as the "
+                              "online mod's).\n\n");
+            } else {
+                k += snprintf(d + k, sizeof d - k, "A code mod this version doesn't know: its code can't be used, and "
+                              "the game code is recompiled from the original game on your PC.\n\n");
+            }
+        }
         if (!m->romfs) {
-            snprintf(d + k, sizeof d - k, "A code mod: it changes the game code, which can't be used here - the game "
-                                          "code is recompiled from the original game on your PC.");
+            if (!code)
+                snprintf(d + k, sizeof d - k, "A code patch (exefs): it changes the game code, which can't be used "
+                                              "here - the game code is recompiled from the original game on your PC.");
         } else {
+            if (code) k += snprintf(d + k, sizeof d - k, "Its files:\n\n");
             k += snprintf(d + k, sizeof d - k, "%d file%s", m->files, m->files == 1 ? "" : "s");
             if (m->applied)
                 k += snprintf(d + k, sizeof d - k, ": %d replace%s the game's, %d %s new.", m->replaced,
@@ -1972,12 +1997,11 @@ static void tab_mods(float scale) {
             if (m->applied && m->skipped)
                 k += snprintf(d + k, sizeof d - k, " %d %s in %s the game doesn't have, left out.", m->skipped,
                               m->skipped == 1 ? "is" : "are", m->skipped == 1 ? "a folder" : "folders");
-            if (m->code) k += snprintf(d + k, sizeof d - k, " Its code patches (exefs) can't be used here.");
-            snprintf(d + k, sizeof d - k, "\n\nSwitching it on or off applies the next time the game starts.");
         }
-        bool on = m->romfs && m->on;
+        snprintf(d + k, sizeof d - k, "\n\nSwitching it on or off applies the next time the game starts.");
+        bool on = (m->romfs || m->code_state == MOD_CODE_ACTIVE) && m->on;
         ImGui::PushID(i);  // (two mods may have the same name)
-        if (!m->romfs) opt_disable_next();
+        if (!m->romfs && m->code_state != MOD_CODE_ACTIVE) opt_disable_next();
         if (opt_toggle(m->name, &on, true, d)) mods_set_on(i, on);
         ImGui::PopID();
     }

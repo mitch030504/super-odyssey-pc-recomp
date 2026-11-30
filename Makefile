@@ -41,8 +41,38 @@ GENFLAGS := -O1 -fno-strict-aliasing -Wno-return-type -Wno-unused-label -fvisibi
 # the app itself holds none of it
 GEN_SRC  := $(wildcard $(GEN)/main/*.c) $(wildcard $(GEN)/subsdk0/*.c) $(wildcard $(GEN)/sdk/*.c)
 GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/obj/tools/gamelib_entry.o
-# the modules made by `make gen`, in load order: their tables go into the library (tools/gamelib_entry.c)
+# the modules made by `make gen`, in load order: their tables go into the library (tools/gamelib_entry.c). A code mod's
+# subsdk4 is between subsdk0 and sdk (runtime/codemod.h; loader.c's order)
 GEN_MODS := $(foreach m,main subsdk0 sdk,$(if $(wildcard $(GEN)/$(m)/*.c),$(m)))
+
+# Code mods (runtime/codemod.h): `make gen CODEMOD=<the mod's exefs/subsdk4> SITES=<its manifest>` generates the mod's code
+# too - subsdk4 at its base between subsdk0 and sdk (from the NSOs' headers: tools/codemod_base.py, runtime/codemod.c's
+# subsdk4_base), into $(GEN)/subsdk4, and main and sdk with the manifest's live sites (--sites) into $(GEN)/*-modded -
+# and links it as the mod's library, odyssey_game-<first 8 hex digits of its sha256>.<ext>, next to and apart from the
+# vanilla library: switching the mod on and off rebuilds neither. The modded library's id (codemod.h codemod_lib_id) is
+# the build's, the mod's sha256 and its manifest's hash (tools/codemod_hash.py, python3: runtime/gamebuild.c's hash2), so
+# the game's own build of it is this one. Without CODEMOD, `make gen` and `make` are what they were.
+CODEMOD   ?=
+SITES     ?=
+CODEMOD_A := $(abspath $(CODEMOD))
+SITES_A   := $(if $(SITES),$(abspath $(SITES)),)
+CODEMOD_EXT := $(suffix $(notdir $(GAMELIB)))
+CODEMOD_SHA := $(if $(CODEMOD_A),$(shell (shasum -a 256 $(CODEMOD_A) 2>/dev/null || sha256sum $(CODEMOD_A) 2>/dev/null) | cut -d' ' -f1))  # (no CODEMOD: nothing runs - shasum would read stdin)
+CODEMOD_MANIFEST := $(shell test -n "$(SITES_A)" && test -f "$(SITES_A)" && python3 tools/codemod_hash.py $(SITES_A) 2>/dev/null)
+SITES_ARG := $(if $(SITES_A),--sites $(SITES_A))
+CODEGEN   := subsdk4
+CODEGEN_FILES := $(sort $(wildcard $(GEN)/$(CODEGEN)/*.c))
+CODEGEN_BASE := $(shell test -n "$(CODEMOD_A)" && python3 tools/codemod_base.py extracted/exefs $(CODEMOD_A) 2>/dev/null)
+CODEGEN_MODS := $(foreach m,main subsdk0 subsdk4 sdk,$(if $(wildcard $(GEN)/$(m)/*.c),$(m)))
+CODEGEN_OBJ := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(CODEGEN_FILES)))
+CODEGEN_LIB := odyssey_game-$(strip $(shell echo '$(CODEMOD_SHA)' | cut -c1-8))$(CODEMOD_EXT)
+CODEGEN_LIB_ID := $(GAMELIB_ID)-$(CODEMOD_SHA)-$(if $(CODEMOD_MANIFEST),$(CODEMOD_MANIFEST),0000000000000000)
+# main and sdk with the manifest's sites: what differs from the vanilla code, kept apart (as the vanilla code is kept)
+MODDED_SRC := $(wildcard $(GEN)/main-modded/*.c) $(wildcard $(GEN)/sdk-modded/*.c)
+MODDED_OBJ := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(MODDED_SRC)))
+MODDED_MODS := $(foreach m,main subsdk0 sdk,$(if $(wildcard $(GEN)/$(m)-modded/*.c),$(m)))
+MODDED_LIB := odyssey_game-modded$(CODEMOD_EXT)
+MODDED_LIB_ID := $(GAMELIB_ID)-
 RT_SRC   := $(wildcard runtime/*.c) $(wildcard runtime/hle/*.c) $(wildcard runtime/services/*.c) \
             $(wildcard runtime/nvn/*.c) $(wildcard runtime/nvn/maxwell/*.c) runtime/platform/$(PLATFORM).c
 RT_HDRS  := $(wildcard runtime/*.h) $(wildcard runtime/hle/*.h) $(wildcard runtime/platform/*.h) $(wildcard runtime/nvn/*.h) \
@@ -218,7 +248,46 @@ gen:
 	cd tools && ../$(PY) gen.py sdk ../extracted/exefs/sdk 0x7004000000 ../$(GEN)/sdk --hle ../runtime/hle/hle_symbols.txt $(GENSIMD)
 	cd tools && ../$(PY) gen.py main ../extracted/exefs/main 0x7000000000 ../$(GEN)/main --hle ../runtime/hle/hle_symbols.txt $(GENSIMD)
 	$(if $(wildcard extracted/exefs/subsdk0),cd tools && ../$(PY) gen.py subsdk0 ../extracted/exefs/subsdk0 0x7003000000 ../$(GEN)/subsdk0 $(GENSIMD))  # (Odyssey's multimedia library)
+	$(if $(CODEMOD),$(MAKE) gen-codemod CODEMOD="$(CODEMOD_A)" SITES="$(SITES_A)")
 
+# `make gen CODEMOD=<the mod's exefs/subsdk4> [SITES=<its manifest>]`: the code mod's (runtime/codemod.h). subsdk4 at its
+# base (above), and main and sdk with the manifest's sites when there is one - the generator's --sites, only when it is
+# given (gen.py has one: another worker's; before that, no manifest is passed and the sites are none).
+gen-codemod:
+	@test -n "$(CODEMOD)" || { echo 'make gen CODEMOD=<the code mod'"'"'s exefs/subsdk4> [SITES=<its manifest>]'; exit 1; }
+	@test -n "$(CODEGEN_BASE)" || { echo "$(CODEMOD): not a readable NSO, or extracted/exefs/ with main and sdk missing"; exit 1; }
+	@echo "code mod subsdk4: $(CODEMOD) (sha256 $(CODEMOD_SHA)) at $(CODEGEN_BASE)"
+	cd tools && ../$(PY) gen.py subsdk4 $(CODEMOD_A) $(CODEGEN_BASE) ../$(CODEGEN) $(GENSIMD)
+	$(if $(SITES),cd tools && ../$(PY) gen.py sdk ../extracted/exefs/sdk 0x7004000000 ../$(GEN)/sdk-modded --hle ../runtime/hle/hle_symbols.txt $(SITES_ARG) $(GENSIMD))
+	$(if $(SITES),cd tools && ../$(PY) gen.py main ../extracted/exefs/main 0x7000000000 ../$(GEN)/main-modded --hle ../runtime/hle/hle_symbols.txt $(SITES_ARG) $(GENSIMD))
+
+# The code mod's library: subsdk4's files (into $(GEN)/subsdk4/) and, when there are sites, main's and sdk's again
+# (into $(GEN)/main-modded/ and $(GEN)/sdk-modded/). Each is compiled with the mod's id (CODEMOD_LIB_ID, which
+# tools/gamelib_entry.c writes in its .id file: -DCODEMOD_LIB_ID) and the mod's modules; the library links beside the
+# vanilla one, whose files and id it leaves alone.
+$(B)/obj/$(CODEGEN)/%.o: $(GEN)/$(CODEGEN)/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
+	@mkdir -p $(dir $@)
+	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -DCODEMOD_LIB_ID='"$(CODEGEN_LIB_ID)"' \
+		-DGAMELIB_MODULES='$(foreach m,$(CODEGEN_MODS),X($(m)))' -c $< -o $@
+
+$(B)/$(CODEGEN_LIB): $(CODEGEN_OBJ)
+	$(CXX) $(GAMELIB_LDFLAGS) -o $@ $^
+	printf '%s\n' '$(CODEGEN_LIB_ID)' > $@.id
+
+$(B)/obj/main-modded/%.o: $(GEN)/main-modded/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
+	@mkdir -p $(dir $@)
+	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -DCODEMOD_LIB_ID='"$(GAMELIB_ID)-"' \
+		-DGAMELIB_MODULES='$(foreach m,$(MODDED_MODS),X($(m)))' -c $< -o $@
+$(B)/obj/sdk-modded/%.o: $(GEN)/sdk-modded/%.c runtime/cpu.h $(wildcard $(GEN)/*/*_table.c)
+	@mkdir -p $(dir $@)
+	$(CC) $(GENFLAGS) -DGAMELIB_ID='"$(GAMELIB_ID)"' -DCODEMOD_LIB_ID='"$(GAMELIB_ID)-"' \
+		-DGAMELIB_MODULES='$(foreach m,$(MODDED_MODS),X($(m)))' -c $< -o $@
+
+$(B)/$(MODDED_LIB): $(MODDED_OBJ)
+	$(CXX) $(GAMELIB_LDFLAGS) -o $@ $^
+	printf '%s\n' '$(MODDED_LIB_ID)' > $@.id
+# Both libraries of a build with a code mod (make gen CODEMOD=... then make)
+codemod-libs: $(if $(CODEGEN_FILES),$(B)/$(CODEGEN_LIB)) $(if $(MODDED_SRC),$(B)/$(MODDED_LIB))
 gen-objs: $(GEN_OBJ)
 
 # Runtime objects only (no generated code, no link): quick compile check
@@ -251,6 +320,35 @@ $(BSD_TEST): $(BSD_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtim
 .PHONY: test-bsd
 test-bsd: $(BSD_TEST)
 	$(BSD_TEST)
+
+# Code mods (runtime/codemod.h): tests/codemod_test.c finds a mod's folder in mods/ in both layouts, matches its sha256 to
+# the known one, computes subsdk4's base (and the ones it can't have: 1.0.0's images give 0x7003800000), and runs the
+# single-mod rule - with the real runtime/codemod.c, codemod_modules.c and mods.c (the app's parts they ask for are
+# in the test).
+# modules it makes - no game files. With SMOO_RELEASE=<the SMOO-Plus release's folder (SMOO-Plus/ of the Emulator zip,
+# with exefs/ and romfs/)>, the real release; without, the temporary copy the test makes from it has to exist already
+# (CODEMOD_TEST_RELEASE).
+SMOO_RELEASE ?=
+CODEMOD_TEST_SRC := tests/codemod_test.c
+CODEMOD_TEST_LIBS := runtime/codemod.c runtime/codemod_modules.c runtime/mods.c
+CODEMOD_TEST := $(B)/test_codemod$(if $(filter windows,$(PLATFORM)),.exe)
+$(CODEMOD_TEST): $(CODEMOD_TEST_SRC) $(CODEMOD_TEST_LIBS) runtime/codemod.h runtime/mods.h runtime/rt.h \
+		runtime/gamelib.h runtime/paths.h runtime/platform.h runtime/settings.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Wno-unused-result -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-o $@ $(CODEMOD_TEST_SRC) $(CODEMOD_TEST_LIBS) -lpthread
+
+# Linux only (macOS' and Windows' platforms aren't part of the app's parts the test stands in for)
+ifeq ($(PLATFORM),linux)
+.PHONY: test-codemod
+test-codemod: $(CODEMOD_TEST)
+	@test -n "$(SMOO_RELEASE)" || test -n "$$CODEMOD_RELEASE" || { echo "test-codemod: SMOO_RELEASE=<the SMOO-Plus release folder (SMOO-Plus/ of the Emulator zip)>"; exit 2; }
+	CODEMOD_RELEASE="$${CODEMOD_RELEASE:-$(SMOO_RELEASE)}" $(CODEMOD_TEST)
+else
+.PHONY: test-codemod
+test-codemod:
+	@echo "test-codemod: Linux only (macOS' and Windows' platforms aren't part of the test's stand-ins)"; exit 2
+endif
 
 $(B)/rt/platform/windows_rc.o: runtime/platform/windows.rc runtime/platform/app.manifest docs/icon/icon.ico
 	@mkdir -p $(dir $@)

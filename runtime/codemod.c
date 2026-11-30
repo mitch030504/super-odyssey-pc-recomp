@@ -1,0 +1,212 @@
+// Code mods: the known ones, where subsdk4 goes, and the modded library's name and id (runtime/codemod.h).
+#include "codemod.h"
+
+#include <ctype.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gamelib.h"
+#include "gamelib_cpu.h"  // gamelib_id (the modded library's id)
+#include "paths.h"        // rt_data_root
+
+// Known code mods, by the sha256 of the whole file (their NSO build id is all zeros, so it identifies nothing). A mod
+// not listed doesn't run: its code patches are refused as before (runtime/mods.c).
+static const CodeMod KNOWN[] = {
+    {"SMOO-Plus 0.6.0-pre",
+     {0x03, 0x06, 0x5e, 0xd4, 0x24, 0x08, 0xb9, 0xf6, 0x88, 0x55, 0x69, 0xcc, 0xef, 0x6a, 0x71, 0xae,
+      0x6c, 0x4f, 0x27, 0xd8, 0x78, 0x83, 0x4f, 0x4f, 0x3b, 0xcc, 0x9b, 0xd0, 0x7c, 0xf4, 0x5e, 0xd8},
+     "data/mods/smoo-plus/0.6.0-pre.json", CODEMOD_GAME_100_MAIN_BUILDID, "1.0.0"},
+};
+
+const CodeMod *codemod_known(const uint8_t sha256[32]) {
+    for (size_t i = 0; i < sizeof KNOWN / sizeof KNOWN[0]; i++)
+        if (!memcmp(KNOWN[i].sha256, sha256, 32)) return &KNOWN[i];
+    return NULL;
+}
+
+// (runtime/mods.c: the mods in mods/ and which one applies; the base here, from the game files)
+bool mods_codemod_scan(CodeModState *state);
+
+// ---- where subsdk4 is
+static uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
+
+// Where subsdk4 goes, and whether a mod of `size` bytes can be there at all: the rule `make gen` and the runtime share
+// (codemod.h). "is a mod of `size` bytes placeable at that base at all": its image ends at or before SDK_BASE, and every
+// address of it is within B / BL (imm26, +-128 MB) of main's start and of sdk's start. False, why set: not placeable.
+bool subsdk4_fits(uint64_t base, uint64_t size, char *why, size_t why_size) {
+    if (!size || size > SUBSDK4_MAX) {
+        snprintf(why, why_size, "a mod of %llu bytes (a mod may be %llu MB)\n", (unsigned long long)(size >> 10),
+                 (unsigned long long)(SUBSDK4_MAX >> 20));
+        return false;
+    }
+    if (base + size > SDK_BASE) {
+        snprintf(why, why_size,
+                 "subsdk4 at %#llx, %llu KB: its image would end at %#llx, past the sdk's base (%#llx), where the sdk has "
+                 "to come after it\n",
+                 (unsigned long long)base, (unsigned long long)(size >> 10), (unsigned long long)(base + size),
+                 (unsigned long long)SDK_BASE);
+        return false;
+    }
+    if (base < MAIN_BASE || base - MAIN_BASE > SUBSDK4_BRANCH_RANGE || base + size - MAIN_BASE > SUBSDK4_BRANCH_RANGE ||
+        (base < SDK_BASE ? SDK_BASE - base : base - SDK_BASE) > SUBSDK4_BRANCH_RANGE) {
+        snprintf(why, why_size,
+                 "subsdk4 at %#llx (%llu KB) is over 128 MB from main (%#llx) or sdk (%#llx): the code's branch range is "
+                 "+-128 MB\n",
+                 (unsigned long long)base, (unsigned long long)(size >> 10), (unsigned long long)MAIN_BASE,
+                 (unsigned long long)SDK_BASE);
+        return false;
+    }
+    return true;
+}
+
+uint64_t subsdk4_base(uint64_t subsdk0_end, uint64_t main_end, char *why, size_t why_size) {
+    // The first 2 MB boundary after subsdk0's image (after main's, without a subsdk0): the mod lies between subsdk0 and sdk
+    // on the console, and LibHakkun sorts the module list by base (index 0 rtld, 1 main, the last the sdk), so it can't be
+    // after the sdk. The rule, and the real images it comes from (0x7003800000 on 1.0.0): codemod.h.
+    uint64_t prev = subsdk0_end ? subsdk0_end : main_end;
+    if (!prev || prev < MAIN_BASE) {
+        snprintf(why, why_size, "where the images before subsdk4 end isn't known (%#llx): between subsdk0 and sdk\n",
+                 (unsigned long long)prev);
+        return 0;
+    }
+    uint64_t base = align_up(prev, SUBSDK4_ALIGN);
+    if (base >= SDK_BASE) {  // (no room at all before the sdk)
+        snprintf(why, why_size, "subsdk4 at %#llx (the images before it end at %#llx): at or past the sdk's base (%#llx), "
+                 "where the sdk has to come after it\n", (unsigned long long)base, (unsigned long long)prev,
+                 (unsigned long long)SDK_BASE);
+        return 0;
+    }
+    // (whether the mod itself fits there - its image ending at or before SDK_BASE, within branch range - is
+    // subsdk4_fits's, with its own size)
+    return base;
+}
+
+// ---- the loader's findings at this start
+static CodeModState g_state;
+
+const CodeModState *codemod_state(void) { return &g_state; }
+CodeModState *codemod_state_writable(void) { return &g_state; }
+
+// A file's hash, gamebuild.c's (hash2: two FNV-1a lanes with different seeds: 128 bits). What the modded library's id
+// says its sites are.
+void codemod_hash_file(uint64_t h[2], const char *path) {
+    h[0] = 0xcbf29ce484222325ull, h[1] = 0x84222325cbf29ce4ull;
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    static unsigned char buf[1 << 16];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+        for (size_t i = 0; i < n; i++) {
+            h[0] = (h[0] ^ buf[i]) * 0x100000001b3ull;
+            h[1] = (h[1] ^ buf[i]) * 0x100000001b3ull + 0x9e37;
+        }
+    fclose(f);
+}
+
+// Its manifest (the generator's --sites): `at`, or "" without one (a release may have none - no sites, the code the
+// vanilla library is made of too). `ok`: it was read.
+static uint64_t manifest_hash(const char *at, bool *ok) {
+    char path[1100] = "";
+    if (ok) *ok = false;
+    if (!at || !*at) return 0;
+    if (at[0] == '/') snprintf(path, sizeof path, "%s", at);
+    else snprintf(path, sizeof path, "%s/%s", rt_data_root(), at);
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    fclose(f);
+    uint64_t h[2];
+    codemod_hash_file(h, path);
+    if (ok) *ok = true;
+    return h[0];
+}
+
+void codemod_scan(void) {
+    memset(&g_state, 0, sizeof g_state);  // (again after an in-place reboot: nothing found before)
+    if (!mods_codemod_scan(&g_state) || !g_state.mod) return;
+    char exefs[1024];
+    snprintf(exefs, sizeof exefs, "%s/exefs", rt_data_root());
+    // codemod_modules_end gives where main's image ends and where subsdk0's does (0: no subsdk0): subsdk4_base's inputs
+    // (codemod.h)
+    uint64_t main_end = 0, subsdk0_end = 0;
+    static const char *const names[] = {"main", "subsdk0"};
+    char why[200];
+    // The base the images make (codemod.h); then the mod's own size there, the worst case it can't do (it doesn't load):
+    // a base with room for a mod of any size at most is what `make gen` insists on, and a mod larger than that is the
+    // one that doesn't fit, not the base.
+    if (!codemod_modules_end(exefs, names, 1, 2, why, sizeof why, &main_end, &subsdk0_end))
+        snprintf(g_state.why, sizeof g_state.why, "%s", why);
+    else if (!(g_state.base = subsdk4_base(subsdk0_end, main_end, g_state.why, sizeof g_state.why)))
+        ;  // (why set)
+    else if (loader_nso_size(g_state.path) &&
+             !subsdk4_fits(g_state.base, loader_nso_size(g_state.path), g_state.why, sizeof g_state.why))
+        g_state.base = 0;
+    // The library it goes into: its id's tail (below: the mod's sha256, the manifest's hash). The manifest is the
+    // generator's --sites file, hashed as gamebuild.c hashes it: a changed one is another library, made again.
+    g_state.manifest_hash = manifest_hash(g_state.mod->manifest, NULL);
+    for (int i = 0; i < 8; i++) snprintf(g_state.sha + 2 * i, 3, "%02x", g_state.sha256[i]);
+    for (int i = 0; i < 32; i++) snprintf(g_state.sha256_hex + 2 * i, 3, "%02x", g_state.sha256[i]);
+    if (!g_state.base)
+        LOG("[codemod] %s can't be loaded: %s", g_state.mod->name, g_state.why);
+    else {
+        char lib[64];
+        codemod_lib_name(lib, sizeof lib, g_state.sha);
+        LOG("[codemod] %s: subsdk4 at %#llx (%s ends at %#llx), its library %s\n", g_state.mod->name,
+            (unsigned long long)g_state.base, subsdk0_end ? "subsdk0" : "main",
+            (unsigned long long)(subsdk0_end ? subsdk0_end : main_end), lib);
+    }
+}
+
+// ---- the modded library
+// odyssey_game-<first 8 hex digits of the mod's sha256>.<ext> (gamelib.h's name)
+bool codemod_lib_name(char *out, size_t cap, const char *fx) {
+    const char *dot = strrchr(GAMELIB_NAME, '.');
+    if (!dot || !fx || strlen(fx) < 8) return false;
+    snprintf(out, cap, "odyssey_game-%.8s%s", fx, dot);
+    return true;
+}
+
+int codemod_lib_id(char *out, size_t cap, const char *build_id, const uint8_t sha256[32], uint64_t manifest) {
+    // The build's id (and its CPU level: gamelib_id), and the modded library's own tail: the mod's sha256 and the
+    // manifest's hash, as lowercase hex. gamebuild.c / the Makefile compile it in and tools/gamelib_entry.c writes it in
+    // the library's .id file (-DCODEMOD_LIB_ID: the same string); with the mod on, this is the one the game looks for.
+    char hex[65];
+    for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", sha256[i]);
+    return snprintf(out, cap, "%s%s%s-%016llx", build_id, CODEMOD_ID_MARK, hex, (unsigned long long)manifest);
+}
+
+// "<build id>-<64 hex digits>-<16 hex digits>": where the tail after the build's id starts
+static bool split_id(const char *id, size_t *tail) {
+    size_t n = strlen(GAMELIB_ID), m = strlen(CODEMOD_ID_MARK);
+    if (strncmp(id, GAMELIB_ID, n) || strncmp(id + n, CODEMOD_ID_MARK, m)) return false;
+    const char *t = id + n + m;
+    size_t h = 0;
+    while (isxdigit((unsigned char)t[h])) h++;
+    if (h != 64 || t[h] != '-' || strlen(t + h + 1) != 16) return false;
+    for (size_t i = h + 1; t[i]; i++)
+        if (!isxdigit((unsigned char)t[i])) return false;
+    *tail = n + m;
+    return true;
+}
+
+bool codemod_id_matches(const char *id) {
+    // With the mod on, the library's id has to be its own - the same build (its CPU level too) and manifest (another
+    // manifest: its generator --sites changed, so `make gen` makes it again). With it off, any modded library is its own,
+    // as its file name says: switching the mod off mustn't build it again.
+    size_t tail;
+    if (!split_id(id, &tail)) return false;
+    if (!g_state.mod) return true;
+    char want[CODEMOD_ID_MAX];
+    codemod_lib_id(want, sizeof want, gamelib_id(), g_state.sha256, g_state.manifest_hash);
+    return !strcmp(id, want);
+}
+
+// The mod a modded library's id is for: the first 8 hex digits of its sha256 (codemod_lib_name)
+bool codemod_lib_for_id(const char *id, char sha[17]) {
+    size_t tail;
+    if (!split_id(id, &tail)) return false;
+    memcpy(sha, id + tail, 16);
+    sha[16] = 0;
+    return true;
+}

@@ -4,7 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "codemod.h"
 #include "gamelib.h"
+#include "gamelib_codemod.h"
 #include "diagnostics.h"
 #include "paths.h"
 #include "settings.h"
@@ -35,11 +37,25 @@ static void module_init(Cpu *c, Module *m) {
     else run_array(c, m->init_array, m->init_array_sz);
 }
 
-// subsdk0 (Odyssey's multimedia library) goes with the game: its constructors may allocate, and main depends on it.
+// The modules' init, in rtld's order: main, subsdk0, subsdk4 (a code mod), sdk (the monitor's rtld builds g_AutoLoad as it
+// starts them and main is index 1: codemod.h's place for the mod, between subsdk0 and sdk). Here, in the two rtld calls
+// nn::init::Start makes (its x2 and x3):
+// - x2, right after nnosInitialize: sdk. The system libraries' constructors run first: the game's code and a code mod's
+//   call the SDK's services, whose objects are those constructors' (a service handle is what they make).
+// - x3, after nninitStartup: subsdk0 (Odyssey's multimedia library) and subsdk4 after it, then main: their constructors
+//   may allocate and main depends on them.
+// A code mod's DT_INIT is LibHakkun's __module_entry__ (the mod is linked with -Wl,-init=__module_entry__, with
+// HAKKUN_STANDALONE off). It is not an rtld: it builds its own view of the module list (initModuleList), loads the symbols
+// it needs from the sail database, runs its constructors (callInitializers) and calls hkMain, which installs its hooks
+// into the game's code. It does not start or relocate the other modules, and it calls neither nninitStartup nor nnMain:
+// this runtime does, in this order (subsdk0, subsdk4, main), so main's constructors and nninitStartup run on the code as
+// the mod hooked it.
 static void rtld_init_sdk(Cpu *c) { module_init(c, loader_module("sdk")); }
 static void rtld_init_main(Cpu *c) {
     Module *sub = loader_module("subsdk0");
     if (sub) module_init(c, sub);
+    Module *mod = loader_module("subsdk4");
+    if (mod) module_init(c, mod);
     module_init(c, loader_module("main"));
 }
 
@@ -125,6 +141,15 @@ static void teardown(void) {
     LOG("[reboot] game torn down in %llums (%d reset hooks)\n", (unsigned long long)((plat_now_ns() - t0) / 1000000), n);
 }
 
+// A code mod (runtime/codemod.h) is on, and the loaded library is the plain game code: the game runs without the mod
+// (boot, above). loader_load (which scans again) reads this: no mod, no subsdk4, and a vanilla run. dispatch_init then
+// finds the vanilla library's modules and no subsdk4, which is what is loaded - as with no code mod at all.
+void codemod_off(void) {
+    CodeModState *s = codemod_state_writable();
+    snprintf(s->why, sizeof s->why, "%s", "the game code loaded is the one without its hooks");
+    s->mod = NULL;  // (its path, hash and base stay: only what runs is none)
+}
+
 static void boot(const char *root) {
     char exefs[1024], romfs[1024], npdm_path[1024];
     snprintf(exefs, sizeof exefs, "%s/exefs", root);
@@ -133,8 +158,18 @@ static void boot(const char *root) {
     if (!g_romfs_dir) g_romfs_dir = strdup(romfs);
 
     char why[512];
+    codemod_scan();  // (which code mod runs this start: which library to load, and subsdk4)
     if (!gamelib_load(root, why, sizeof why)) FATAL("%s\n", why);
-    loader_load(exefs);
+    // A code mod on, and the plain game code loaded (no library built with it): the game runs without the mod. Its
+    // library (odyssey_game-<its hash>.<ext>, runtime/codemod.h) is a developer build - `make gen CODEMOD=<the mod's
+    // subsdk4> SITES=<its manifest>` and `make codemod-libs` (README) - not something the game builds for the player yet.
+    // Without that library there is no subsdk4 either: the mod's hooks aren't in the game code this run.
+    if (!gamelib_is_modded() && codemod_state()->mod) {
+        LOG("[codemod] %s's game code isn't built (dev: make gen CODEMOD=<path> SITES=<manifest> && make codemod-libs): "
+            "running without the mod\n", codemod_state()->mod->name);
+        codemod_off();
+    }
+    loader_load(exefs);  // (subsdk4 after its base was checked: a mod that can't run is left out, with why in the log)
     { extern void settings_load(void); settings_load(); }
     kernel_init();
     dispatch_init();

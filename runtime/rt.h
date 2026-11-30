@@ -19,9 +19,17 @@
 // guest lives in a 12.5 GB window at 0x70_0000_0000 claimed at startup (see main.c).
 #define GUEST_LO     0x7000000000ull
 #define GUEST_HI     0x7320000000ull
+// As the console's rtld has them (main, subsdk0, sdk): the bases `make gen` generates the modules at. Each image fits in
+// its slot (a slot's size is what the next base leaves it: main's in 48 MB, subsdk0's in 16 MB, sdk's in 0x8000000).
 #define MAIN_BASE    0x7000000000ull
 #define SUBSDK0_BASE 0x7003000000ull   // Odyssey's multimedia library
-#define SDK_BASE     0x7004000000ull
+#define SDK_BASE     0x7004000000ull   // system libraries: image fits in 0x8000000 (128 MB)
+// subsdk4 (a code mod, codemod.h): the first 2 MB boundary after subsdk0's image (after main's, without a subsdk0) - on
+// 1.0.0, whose images are main 0x7000000000-0x70025a8000, subsdk0 0x7003000000-0x70036bb000 and sdk
+// 0x7004000000-0x7004a11000: 0x7003800000. It lies between subsdk0 and sdk, as on the console (LibHakkun sorts the module
+// list by base: index 0 rtld, 1 main, the last sdk), so its image has to end at or before SDK_BASE; and LibHakkun writes
+// B / BL into it from main's and sdk's code, so it is within 128 MB of both (0x7003800000 is 56 MB from main's base).
+// The exact rule is subsdk4_base's (runtime/codemod.c: 0, with why, when it fails; the mod then doesn't load).
 #define HLE_BASE     0x7080000000ull   // fake addresses for host-implemented functions
 #define HLE_SIZE     0x0000100000ull
 #define TLS_BASE     0x7090000000ull
@@ -41,11 +49,16 @@ typedef struct Module {
     uint64_t text_off, text_size, ro_off, ro_size, data_off, data_size;
     uint64_t dynamic, init, fini, init_array, init_array_sz, fini_array, fini_array_sz;
     uint64_t symtab, strtab, nsyms;
+    const char *file;  // the NSO it was loaded from (main, sdk, ...)
+    bool codemod;      // a code mod's module (subsdk4: every import that can't run is reported, codemod.h)
 } Module;
 
 extern Module g_modules[4];
 extern int g_nmodules;
 Module *loader_module(const char *name);  // NULL if that module isn't loaded
+uint64_t loader_peek_base(const char *name);  // its base (rt.h's, above) whatever is loaded; 0: not a game module
+// The guest image size an NSO loads as (load_nso: its data segment's end plus bss, to 16 KB); 0: not an NSO.
+uint64_t loader_nso_size(const char *path);
 bool loader_main_is_v141(void);           // main is Super Mario Odyssey 1.4.1's (runtime/odyssey_v141.h)
 
 // Which game the loaded files are, from main's build id (loader_load): Odyssey's own hooks (hle/odyssey_*.c,

@@ -1,7 +1,9 @@
 // NSO loading, relocation, and symbol resolution.
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "codemod.h"
 #include "rt.h"
 #include "romfs_read.h"
 #include "odyssey_v141.h"
@@ -67,6 +69,22 @@ static uint8_t *read_file(const char *path, size_t *len) {
     return p;
 }
 
+// The bytes load_nso makes of an NSO: as long as its size, from its header (0: not an NSO, or unreadable)
+static uint64_t nso_size(const char *path) {
+    uint8_t h[0x40];
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t n = fread(h, 1, sizeof h, f);
+    fclose(f);
+    if (n < sizeof h || memcmp(h, "NSO0", 4)) return 0;
+    uint32_t mem_off, size, bss;
+    memcpy(&mem_off, h + 0x14 + 0x10 * 2, 4);  // (the data segment's header: file offset, memory offset, size)
+    memcpy(&size, h + 0x18 + 0x10 * 2, 4);
+    memcpy(&bss, h + 0x3C, 4);
+    return ((uint64_t)mem_off + size + bss + 0x3FFF) & ~0x3FFFull;  // (load_nso's, to the byte)
+}
+uint64_t loader_nso_size(const char *path) { return nso_size(path); }
+
 bool nso_visit_segments(const char *path, RomfsFileVisitor visit, void *arg) {
     size_t size;
     uint8_t *raw = read_file(path, &size);
@@ -124,6 +142,7 @@ static void load_nso(Module *m, const char *path, uint64_t base) {
     uint32_t mod0 = *(uint32_t *)(base + 4);
     uint64_t mod = base + mod0;
     m->dynamic = mod + *(int32_t *)(mod + 4);
+    m->nsyms = 0;  // (a module with no DT_HASH, e.g. a code mod: no exported symbols)
     for (uint64_t *d = (uint64_t *)m->dynamic; d[0] != DT_NULL; d += 2) {
         switch (d[0]) {
         case DT_SYMTAB: m->symtab = base + d[1]; break;
@@ -140,11 +159,14 @@ static void load_nso(Module *m, const char *path, uint64_t base) {
     LOG("loaded %-7s at %llx size %llx syms %llu\n", m->name, base, size, m->nsyms);
 }
 
-Module *loader_module(const char *name) {
-    for (int i = 0; i < g_nmodules; i++)
-        if (!strcmp(g_modules[i].name, name)) return &g_modules[i];
-    return NULL;
+static uint64_t module_base(const char *name) {
+    if (!strcmp(name, "main")) return MAIN_BASE;
+    if (!strcmp(name, "subsdk0")) return SUBSDK0_BASE;
+    if (!strcmp(name, "sdk")) return SDK_BASE;
+    return 0;
 }
+
+uint64_t loader_peek_base(const char *name) { return module_base(name); }
 
 // The game behind an NSO file, from its header alone (before anything is loaded): GAME_OTHER if unknown or unreadable.
 Game loader_peek_game(const char *nso_path) {
@@ -256,16 +278,109 @@ const char *loader_symbol_at(uint64_t addr, uint64_t *offset) {
     return best;
 }
 
+// Host-provided DATA symbols: a module that imports one of these as an object gets this guest address instead of a host
+// stub (a stub's address is code: a data import read through it reads host memory). Another worker adds the entries
+// LibHakkun needs (nn::ro::detail::g_pAutoLoadList and the other rtld globals) as {name, guest address}, with
+// loader_set_host_data (an entry's name is the guest symbol, ELF-mangled, as in the mod's dynsym; its address a module's
+// data in this boot, or HLE_HEAP for an object the runtime makes).
+//
+// On the console rtld's own exported definition preempts the modules': LibHakkun defines nn::ro::detail::g_pAutoLoadList
+// and exports it, and rtld is first in lookup order, so the mod's GOT points at rtld's list. That is why an entry is
+// checked in resolve() BEFORE the modules' own symbols: a host-provided data symbol preempts every module's definition,
+// for every module's references (the mod's own included), and is never a host stub instead.
+//
+// An address in a module of this boot is that module's storage (what fills it, a module's init, runs after the mod's
+// relocation: main.c's order); nothing runs a FATAL for a wrong one (the player gets the game without the mod, loader_load).
+typedef struct { const char *name; uint64_t addr; } HostData;
+static HostData g_host_data[16];  // (loader_set_host_data; empty until someone fills it)
+static int g_nhost_data;
+
+bool loader_set_host_data(const char *name, uint64_t addr) {
+    for (int i = 0; i < g_nhost_data; i++)
+        if (!strcmp(g_host_data[i].name, name)) {
+            if (addr) return false;  // (one entry per name)
+            g_host_data[i] = g_host_data[--g_nhost_data];
+            return true;
+        }
+    if (!name || !*name) return true;
+    if (!addr) return true;
+    if (g_nhost_data == (int)(sizeof g_host_data / sizeof g_host_data[0])) return false;
+    g_host_data[g_nhost_data++] = (HostData){name, addr};
+    return true;
+}
+
+static bool in_guest_data(uint64_t a) {
+    for (int i = 0; i < g_nmodules; i++) {
+        const Module *m = &g_modules[i];
+        if (a >= m->base + m->data_off && a < m->base + m->size) return true;
+    }
+    return false;
+}
+
+static bool host_data_at(const char *name, uint64_t *out) {
+    for (int i = 0; i < g_nhost_data; i++) {
+        if (strcmp(g_host_data[i].name, name)) continue;
+        uint64_t a = g_host_data[i].addr;
+        // the runtime's own object (hle_alloc'd by whoever registered it: it fills it) or a loaded module's data
+        if (!(a >= HLE_HEAP && a < HLE_HEAP + HLE_HEAP_SIZE) && !in_guest_data(a)) {
+            LOG("[codemod] the runtime data symbol %s is at %#llx: not in a loaded module's data or the HLE heap\n", name,
+                (unsigned long long)a);
+            return false;
+        }
+        *out = a;
+        return true;
+    }
+    return false;
+}
+
+// (tests) The address a name in the runtime's table resolves to, 0: none (tests/codemod_test.c's)
+uint64_t loader_test_host_data(const char *name) {
+    uint64_t a = 0;
+    return host_data_at(name, &a) ? a : 0;
+}
+
+
+// A code mod's imports, each once (relocate passes both relocation tables): name, where it came from, the guest address.
+static void log_import(const Module *m, const char *name, bool object, const char *from, uint64_t addr) {
+    LOG("[codemod] %s import %s%s from the %s: %#llx\n", m->name, object ? "data " : "", name, from, (unsigned long long)addr);
+}
+
 static uint64_t resolve(Module *m, uint32_t symidx) {
     Elf64Sym *s = sym(m, symidx);
     const char *name = symname(m, s);
+    // A host-provided data symbol first: on the console rtld's own exported definition of g_pAutoLoadList preempts the
+    // mod's, rtld being first in lookup order (the comment above HOST_DATA). Before every module's definition, for every
+    // module's references, the mod's own included; never a host stub.
+    // (defined in this module or not: LibHakkun's own definition is exactly the one to preempt. The object's address;
+    // relocate() adds the entry's addend.)
+    {
+        uint64_t a;
+        if (host_data_at(name, &a)) {
+            if (m->codemod || in_guest_data(a)) log_import(m, name, true, "runtime", a);
+            return a;
+        }
+    }
     if (s->shndx) return m->base + s->value;
+    bool object = (s->info & 0xF) == 1;
     HostFn impl = hle_lookup_impl(name);
-    if (impl) return hle_register(name, impl);  // host implementation wins over the guest SDK's
+    if (impl) {
+        uint64_t a = hle_register(name, impl);  // host implementation wins over the guest SDK's
+        if (m->codemod) log_import(m, name, object, "host", a);
+        return a;
+    }
     uint64_t a = loader_find_symbol(name);
-    if (a) return a;
+    if (a) {
+        if (m->codemod) log_import(m, name, object, "game", a);
+        return a;
+    }
     if ((s->info >> 4) == 2) return 0;  // weak undefined
-    return hle_register(name, NULL);
+    if (object) {                        // an object: a host stub would be read as data
+        if (m->codemod) LOG("[codemod] %s: no definition of the data import %s (left 0)\n", m->name, name);
+        return 0;
+    }
+    a = hle_register(name, NULL);
+    if (m->codemod) log_import(m, name, object, "host stub", a);
+    return a;
 }
 
 static void relocate(Module *m) {
@@ -297,24 +412,88 @@ static void relocate(Module *m) {
             }
         }
     }
-    LOG("relocated %-5s (%d imports bound to host stubs)\n", m->name, unresolved);
+    LOG("relocated %-5s (%d imports bound to host stubs)\n", m->name, unresolved);  // (a code mod's: each one, below)
+    if (!m->codemod) return;
+    // A code mod's imports that can't run: the ones bound to a host stub (no implementation: dispatch's UNIMPLEMENTED,
+    // which returns 0) and the undefined ones left 0. Some are expected (the mod only calls them on paths it may not
+    // take), so this is not fatal - but it is one loud line per import and a count, not the mod's own 30 stub-laden
+    // entries in the log alone.
+    int stubs = 0, zeros = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        Elf64Rela *r = (Elf64Rela *)(pass ? jmprel : rela);
+        uint64_t n = (pass ? pltsz : relasz) / sizeof(Elf64Rela);
+        for (uint64_t i = 0; i < n; i++) {
+            uint32_t type = (uint32_t)r[i].info;
+            if (type != R_ABS64 && type != R_GLOB_DAT && type != R_JUMP_SLOT) continue;
+            Elf64Sym *s = sym(m, r[i].info >> 32);
+            const char *name = symname(m, s);
+            uint64_t a = *(uint64_t *)(uintptr_t)(m->base + r[i].off);
+            a -= r[i].addend;
+            if (a >= HLE_BASE && a < HLE_BASE + HLE_SIZE) {
+                // (a stub, unless the runtime has the implementation: hle_register gives one address per name, and a stub
+                // and an implementation are the same entry - never both, for the same name)
+                LOG("[codemod] %s: the import %s%s is a host stub (no implementation: it returns 0)\n", m->name,
+                    (s->info & 0xF) == 1 ? "data " : "", name);
+                stubs++;
+            } else if (!a && !s->shndx) {
+                LOG("[codemod] %s: the import %s%s isn't defined here (left 0)\n", m->name, (s->info & 0xF) == 1 ? "data " : "",
+                    name);
+                zeros++;
+            }
+        }
+    }
+    if (stubs || zeros)
+        LOG("[codemod] %s: %d of its imports are host stubs with no implementation and %d are left 0 (it may not run)\n",
+            m->name, stubs, zeros);
 }
 
 void loader_load(const char *exefs) {
     char path[1024];
     free(g_symindex);  // (a reboot: its names were in the wiped modules)
     g_symindex = NULL;
-    // in rtld's load (and symbol lookup) order; the bases are the ones `make gen` used (Makefile)
+    // (which code mod runs: main.c's boot scanned for it before choosing the library, and may have turned it off -
+    // codemod_off, the library being the vanilla one; scanning again here would undo that)
+    const CodeModState *cm = codemod_state();
+    bool subsdk4 = cm->mod && cm->base;
+    // in rtld's load (and symbol lookup) order: main, subsdk0, subsdk4 (a code mod), sdk; the bases are the ones
+    // `make gen` used (Makefile)
     static const struct { const char *name; uint64_t base; bool optional; } mods[] = {
         {"main", MAIN_BASE, false}, {"subsdk0", SUBSDK0_BASE, true}, {"sdk", SDK_BASE, false}};
+    // A code mod is a module as rtld has them, between subsdk0 and sdk (LibHakkun sorts them by base: index 0 rtld, 1
+    // main, the last sdk; codemod.h). Its build id is all zeros, so what it is comes from its file (the mod's hash); its
+    // name says where it is.
+    struct { const char *name, *file; uint64_t base; bool optional, codemod; } order[4];
+    int n = 0;
     for (unsigned i = 0; i < sizeof mods / sizeof mods[0]; i++) {
-        snprintf(path, sizeof path, "%s/%s", exefs, mods[i].name);
+        if (subsdk4 && i == 2) order[n++] = (typeof(order[0])){"subsdk4", cm->path, cm->base, false, true};
+        order[n++] = (typeof(order[0])){mods[i].name, NULL, mods[i].base, mods[i].optional, false};
+    }
+    // The mod's own size, where codemod.h's rule put it (codemod_scan checked its worst case): its image has to end at or
+    // before SDK_BASE (the sdk starts after it, and is the module list's last), be at most SUBSDK4_MAX bytes, and be
+    // within B / BL reach (+-128 MB) of main and of sdk. A mod that doesn't fit doesn't load: the game runs without it,
+    // never a FATAL (the player can't do anything about it).
+    if (subsdk4) {
+        char why[400] = "";
+        uint64_t mod_size = loader_nso_size(cm->path);
+        if (!subsdk4_fits(cm->base, mod_size, why, sizeof why)) {
+            LOG("[codemod] %s can't be loaded: subsdk4 at %#llx, %llu KB: %s", cm->mod->name, (unsigned long long)cm->base,
+                (unsigned long long)(mod_size >> 10), why);
+            subsdk4 = false;
+        }
+    }
+    if (!subsdk4 && cm->mod && cm->why[0]) LOG("[codemod] %s can't be loaded: %s", cm->mod->name, cm->why);
+    for (int i = 0; i < n; i++) {
+        if (order[i].codemod && !subsdk4) continue;  // (one that doesn't fit: left out, above)
+        if (order[i].file) snprintf(path, sizeof path, "%s", order[i].file);
+        else snprintf(path, sizeof path, "%s/%s", exefs, order[i].name);
         FILE *f = fopen(path, "rb");
         if (f) fclose(f);
-        else if (mods[i].optional) continue;
+        else if (order[i].optional) continue;
         Module *m = &g_modules[g_nmodules++];
-        m->name = mods[i].name;
-        load_nso(m, path, mods[i].base);
+        m->name = order[i].name;
+        free((void *)m->file), m->file = strdup(path);  // (after a reboot: the last one's)
+        m->codemod = order[i].codemod;
+        load_nso(m, path, order[i].base);
     }
     g_game = detect_game(&g_modules[0]);
     build_symbol_index();
