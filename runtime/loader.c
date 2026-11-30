@@ -418,7 +418,17 @@ static uint64_t resolve(Module *m, uint32_t symidx) {
             return a;
         }
     }
-    if (s->shndx) return m->base + s->value;
+    if (s->shndx) {
+        // A code mod this boot: rtld's own lookup - a global symbol is the first loaded module's that defines it (main
+        // before the sdk), as on the console. The sdk's sized operator delete goes through its PLT to operator delete,
+        // which is main's there (the game's heap) and the sdk's own here otherwise - a mod that allocates with main's new
+        // and frees with that delete then frees on the wrong heap. Without a code mod: the module's own, as before.
+        if (rtld_on() && (s->info >> 4) != 0) {  // (not STB_LOCAL)
+            uint64_t a = loader_find_symbol(name);
+            if (a) return a;
+        }
+        return m->base + s->value;
+    }
     bool object = (s->info & 0xF) == 1;
     HostFn impl = hle_lookup_impl(name);
     if (impl) {
