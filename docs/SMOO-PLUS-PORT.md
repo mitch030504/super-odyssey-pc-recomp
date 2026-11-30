@@ -136,3 +136,20 @@ checkpoints and regional coins, scenario sync, no gamemodes, twists or capture s
 The default branch's newest commit was ruled out: no official build, a changed cap packet layout (can't play with
 0.6.0-pre players) and no matching server release. Steps: [NEXTENDO.md](NEXTENDO.md), Part A. SMOO's `VersionList.sym` calls build `b424be15…` 1.3.0;
   check that first.
+
+## SR-1.0.0 (2026-11-30, third session)
+
+**A first boot without a save crashes SR-1.0.0 (the mod, not the recomp).** On a data root with an empty `save_0`,
+client A connected and then took `signal 11 accessing 0` in the mod's `SpeedbootLoad::getStageName()`
+(`src/speedboot/SpeedbootLoad.cpp:79`, lifted `f_700381fc30`, guest lr 0x700381fc70) at frame 2:
+- the mod's loading screen calls `GameDataFunction::getNextStageName()` every frame of its Decrease nerve and wraps the
+  result in a `sead::SafeString` whose `isEmpty()` reads the first byte;
+- the game's own `GameDataFile::getStageNameNext()` (main+51e28c) returns NULL when the next-stage string is empty, and
+  `GameDataFile::initializeData()` (main+5184a0, the `strb` to `[x19, #0x870]`) empties it on a file with nothing loaded.
+
+With any existing 1.0.0 save the same build boots straight into `CapWorldHomeStage` (frame ~400, 60 fps). A Switch
+has nothing mapped at address 0 either, so the mod likely crashes there too on a new save (not checked: no Switch).
+**For tests: give each SR data root a save** (a copy of `~/sopr-test-100/save/save_0`). Not worked around in the runtime.
+
+**Also seen:** a client still doing its one-time shader preparation (a fresh data root) ignored `timeout`'s SIGTERM and
+played on; a second SIGTERM ended it. Warm the cache (one run) before timed multi-client tests.
