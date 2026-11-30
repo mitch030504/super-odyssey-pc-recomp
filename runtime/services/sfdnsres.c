@@ -30,6 +30,8 @@
 
 #include "../hle.h"
 #include "../ipc.h"
+#include "../net/dns_redirect.h"
+#include "../settings.h"
 
 #ifndef _WIN32
 #include <arpa/inet.h>
@@ -290,6 +292,47 @@ static void host_lookup_free(struct addrinfo *ai) {
 #endif
 }
 
+// The first IPv4 address in the host's answer as text for the log ("no IPv4" when it has none). The address's bytes are
+// printed in order: sin_addr.s_addr is network order, so its first byte is the first number on every host.
+static const char *first_ipv4(const struct addrinfo *ai, char *buf, size_t cap) {
+    for (const struct addrinfo *a = ai; a; a = a->ai_next) {
+        if (a->ai_family != AF_INET || !a->ai_addr || a->ai_addrlen < (size_t)sizeof(struct sockaddr_in)) continue;
+        const uint8_t *p = (const uint8_t *)&((const struct sockaddr_in *)(const void *)a->ai_addr)->sin_addr.s_addr;
+        snprintf(buf, cap, "%u.%u.%u.%u", p[0], p[1], p[2], p[3]);
+        return buf;
+    }
+    snprintf(buf, cap, "no IPv4");
+    return buf;
+}
+
+// A lookup with Nextendo's DNS redirection on top (docs/NEXTENDO.md, B1): the account names are rewritten first, then
+// a Nintendo name is looked up as its Nextendo target instead of itself. `redirected` tells the caller the addresses
+// are the target's, so it answers with the game's own name; the SNI map remembers the effective name for each address.
+// Reverse lookups call host_lookup directly: their forward lookup of the name the host gave is part of the unchanged
+// reverse answer. With Nextendo off this is exactly host_lookup.
+static int dns_lookup(const char *node, const char *service, int family, int socktype, int flags,
+                      struct addrinfo **ai, bool *redirected) {
+    *redirected = false;
+    const char *lookup = node;
+    char rewritten[256];
+    const char *target = NULL;
+    if (settings_nextendo()) {
+        lookup = dns_redirect_rewrite(node, rewritten, sizeof rewritten);
+        target = dns_redirect_target(lookup);
+    }
+    int rc = host_lookup(target ? target : lookup, service, family, socktype, flags, ai);
+    if (rc == 0 && target) {
+        *redirected = true;
+        for (const struct addrinfo *a = *ai; a; a = a->ai_next) {
+            if (a->ai_family != AF_INET || !a->ai_addr || a->ai_addrlen < (size_t)sizeof(struct sockaddr_in)) continue;
+            dns_redirect_note(((const struct sockaddr_in *)(const void *)a->ai_addr)->sin_addr.s_addr, lookup);
+        }
+        char ip[32];
+        LOG("[dns] %s -> %s (%s)\n", node, target, first_ipv4(*ai, ip, sizeof ip));
+    }
+    return rc;
+}
+
 // "1027" -> 1027; a service name through the host's own table ("http" -> 80); anything else 0.
 static int service_port(const char *service) {
     if (!service[0]) return 0;
@@ -315,12 +358,13 @@ static void do_hostent(IpcReq *req, IpcResp *resp, bool by_addr) {
     memset(&l, 0, sizeof l);
     struct addrinfo *ai = NULL;
     int rc = 0;
+    bool redirected = false;
     if (!by_addr) {
         read_string(in, l.name, sizeof l.name);
         if (strlen(l.name) > 255) {  // (the buffer can't hold one: HOST_NOT_FOUND, as Ryujinx)
             h = H_HOST_NOT_FOUND;
         } else
-            rc = host_lookup(l.name, NULL, AF_INET, 0, 0, &ai);
+            rc = dns_lookup(l.name, NULL, AF_INET, 0, 0, &ai, &redirected);
     } else {
         uint32_t alen = req->data_size >= 4 ? IN(uint32_t, 0) : 0;
         if (!in || alen != 4 || in->size < 4) {
@@ -352,6 +396,9 @@ static void do_hostent(IpcReq *req, IpcResp *resp, bool by_addr) {
             host_gai_to_hostent_error(rc, &h, &errnum);
         } else {
             lookup_fill(&l, ai);
+            // The redirected answer is the Nextendo server's: the game instead gets the name it asked for as the
+            // result's name (h_name) and its canonical name (ai_canonname), never the target's.
+            if (redirected) snprintf(l.canon, sizeof l.canon, "%s", l.name);
             if (!l.naddr) {
                 h = H_NO_DATA;  // (no IPv4 address, as Ryujinx's NoAddress)
             } else {
@@ -439,10 +486,11 @@ static void do_addr_info(IpcReq *req, IpcResp *resp) {
     read_hints(in_buf(req, 2), &family, &socktype, &flags);
     int32_t errnum = GAI_ADDRESS_FAMILY, ret = 0, size = 0;
     struct addrinfo *ai = NULL;
+    bool redirected = false;
     if (strlen(node) > 255) {  // (Ryujinx: the name check before the lookup)
         errnum = GAI_NODATA;
     } else {
-        int rc = host_lookup(node, service, family, socktype, flags & AI_NUMERICHOST, &ai);
+        int rc = dns_lookup(node, service, family, socktype, flags & AI_NUMERICHOST, &ai, &redirected);
         if (rc) {
             ret = host_gai_to_gai(rc);
             errnum = rc == EAI_SYSTEM ? GAI_SYSTEM : GAI_ADDRESS_FAMILY;
@@ -451,6 +499,8 @@ static void do_addr_info(IpcReq *req, IpcResp *resp) {
             memset(&l, 0, sizeof l);
             snprintf(l.name, sizeof l.name, "%s", node);
             lookup_fill(&l, ai);
+            // As the hostent commands: the redirected answer carries the game's own name, not the Nextendo target's.
+            if (redirected) snprintf(l.canon, sizeof l.canon, "%s", l.name);
             bool canon = l.canon[0] != 0;
             if (!l.naddr) {
                 ret = GAI_NODATA;  // (Ryujinx: NoData)

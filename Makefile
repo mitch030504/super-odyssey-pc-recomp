@@ -373,6 +373,23 @@ $(BSD_TEST): $(BSD_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtim
 .PHONY: test-bsd
 test-bsd: $(BSD_TEST)
 	$(BSD_TEST)
+# Nextendo's DNS redirection (runtime/net/dns_redirect.c; docs/NEXTENDO.md, B1): tests/dns_redirect_test.c - the rule
+# table (the namespaces at any depth, the bare domain, case, the trailing dot, look-alikes, the two NAT rules, the BAAS
+# rewrite), the target names from the environment (twice: the defaults, then an override), the per-IP SNI map, and
+# sfdnsres's answers through tests/host_netdb.h. No network and no game files.
+DNS_REDIRECT_TEST_SRC := tests/dns_redirect_test.c tests/bsd_test_stubs.c runtime/services/sfdnsres.c \
+                         runtime/net/dns_redirect.c runtime/kernel.c
+DNS_REDIRECT_TEST := $(B)/test_dns_redirect$(if $(filter windows,$(PLATFORM)),.exe)
+$(DNS_REDIRECT_TEST): $(DNS_REDIRECT_TEST_SRC) runtime/hle.h runtime/ipc.h runtime/kernel.h runtime/cpu.h runtime/rt.h \
+		runtime/platform.h runtime/settings.h runtime/services/sfdnsres.h runtime/net/dns_redirect.h tests/host_netdb.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -DBSD_TEST_NO_HOST_NETDB -Itests -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-DDNS_REDIRECT_REAL -o $@ $(DNS_REDIRECT_TEST_SRC) $(if $(filter windows,$(PLATFORM)),-lws2_32,) -lpthread
+
+.PHONY: test-dns-redirect
+test-dns-redirect: $(DNS_REDIRECT_TEST)
+	$(DNS_REDIRECT_TEST)
+	ODYSSEY_NEXTENDO_HOST=nex.test.example ODYSSEY_NEXTENDO_NAT_HOST=nat.test.example $(DNS_REDIRECT_TEST) --env
 # The smoo.it server list (runtime/smooit.c): tests/smooit_test.c - the tolerant JSON parser (made-up *.example hosts
 # and documentation IPs: online / offline / settings-string states, escaped quotes, missing fields, more than 64
 # entries, garbage) and the online mod's keyboard prefill (each prompt, a non-mod header, host:port). No network, no

@@ -45,6 +45,7 @@ Settings g_settings = {
     .movie_audio = true,
     .discord_presence = false,  // (off until the player turns it on - owner 2026-11-17)
     .online = false,            // (vanilla: the network is never available until a player turns online on)
+    .nextendo = false,          // (Nextendo Network off: the game's own Nintendo host names; docs/NEXTENDO.md)
     .show_fps = false,
     .overlay_size = 1, .overlay_opacity = 80,
     .overlay_corner = OVERLAY_BOTTOM_LEFT,  // (owner 2026-11-20: the performance overlay bottom left by default)
@@ -150,6 +151,15 @@ bool settings_online(void) {
     if (v < 0) {
         const char *e = getenv("ODYSSEY_ONLINE");
         v = e && *e ? atoi(e) != 0 : g_settings.online;
+    }
+    return v;
+}
+// Nextendo Network (docs/NEXTENDO.md): read once like settings_online; never on while the console has no network.
+bool settings_nextendo(void) {
+    static int v = -1;
+    if (v < 0) {
+        const char *e = getenv("ODYSSEY_NEXTENDO");
+        v = (e && *e ? atoi(e) != 0 : g_settings.nextendo) && settings_online();
     }
     return v;
 }
@@ -542,6 +552,7 @@ void settings_load(void) {
         else if (!strcmp(key, "mute_unfocused")) g_settings.mute_unfocused = atoi(val) != 0;
         else if (!strcmp(key, "discord_presence")) g_settings.discord_presence = atoi(val) != 0;
         else if (!strcmp(key, "online")) g_settings.online = atoi(val) != 0;
+        else if (!strcmp(key, "nextendo")) g_settings.nextendo = atoi(val) != 0;
         else if (!strcmp(key, "check_updates")) g_settings.check_updates = atoi(val) != 0;
         else if (!strcmp(key, "config_at_start")) g_settings.config_at_start = atoi(val) != 0;
         else if (!strcmp(key, "mouse_camera")) g_settings.mouse_camera = atoi(val) != 0;
@@ -721,6 +732,7 @@ void settings_save(void) {
     fprintf(f, "mute_unfocused = %d\n", g_settings.mute_unfocused);
     fprintf(f, "discord_presence = %d\n", g_settings.discord_presence);
     fprintf(f, "online = %d\n", g_settings.online);
+    fprintf(f, "nextendo = %d\n", g_settings.nextendo);
     fprintf(f, "check_updates = %d\n", g_settings.check_updates);
     fprintf(f, "config_at_start = %d\n", g_settings.config_at_start);
     fprintf(f, "mouse_camera = %d\n", g_settings.mouse_camera);
@@ -846,6 +858,7 @@ bool settings_restore_switch(char *backup, size_t backup_size) {
     KEEP(stick_camera_invert_x); KEEP(stick_camera_invert_y); KEEP(prompts); KEEP(language); KEEP(menu_language);
     KEEP(monitor); KEEP(volume); KEEP(mute_unfocused); KEEP(config_at_start); KEEP(check_updates); KEEP(discord_presence);
     KEEP(online);
+    KEEP(nextendo);
 #undef KEEP
     memcpy(g_settings.gpu, keep.gpu, sizeof keep.gpu);
     memcpy(g_settings.player_name, keep.player_name, sizeof keep.player_name);
