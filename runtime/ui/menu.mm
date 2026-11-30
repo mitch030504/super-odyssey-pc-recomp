@@ -1938,6 +1938,41 @@ static void tab_audio(void) {
     opt_end();
 }
 
+// Online (settings.c settings_online, settings_player_name; hle/nifm.c, services/acc.c): what a code mod's multiplayer
+// needs - the network, as a Switch with a connection has it (off: the vanilla Switch's, no connection), and the account
+// nickname the other players see. Both are read once a start, so a change is the next start's, and the section and rows
+// say so while one is pending (as the mods' switches above).
+static void online_section(void) {
+    // (ODYSSEY_ONLINE=0 / 1: this run's, whatever the setting says - read once, so the setting still says the next one's)
+    const char *env = getenv("ODYSSEY_ONLINE");
+    static int online_at_start = -1;     // (this run's: the network settings_online answered with)
+    static char name_start[33];          // ... and the name the account was shown with
+    if (online_at_start < 0) {
+        online_at_start = settings_online();
+        snprintf(name_start, sizeof name_start, "%s", settings_player_name());
+    }
+    bool online_pending = !(env && *env) && g_settings.online != online_at_start;
+    // (the name this start's account has, against the one the setting gives the next: "" is Link. ODYSSEY_PLAYER_NAME
+    // set: this run's whatever the setting says, as ODYSSEY_ONLINE)
+    const char *name_env = getenv("ODYSSEY_PLAYER_NAME");
+    bool name_pending = !(name_env && *name_env) &&
+                        strncmp(g_settings.player_name[0] ? g_settings.player_name : "Link", name_start, 32) != 0;
+    char desc[800];
+    snprintf(desc, sizeof desc, "The game can reach the internet, as a Switch with a connection. The online mod (Super "
+                                "Mario Odyssey: Online) needs it to reach its server. Off: as a Switch with no connection. "
+                                "Applies the next time the game starts.%s%s",
+             env && *env ? "\n\nODYSSEY_ONLINE is set in this session's environment: this run goes by it, whatever this "
+                           "says." : "",
+             online_pending ? "\n\nRestart the game to apply." : "");
+    opt_section(online_pending || name_pending ? "Online - restart the game to apply" : "Online");
+    opt_toggle("Online", &g_settings.online, false, desc);
+    char name_desc[700];
+    snprintf(name_desc, sizeof name_desc, "Your name for other players on an online mod's server, as your Switch account's "
+                                          "nickname. Up to 32 characters; empty: Link. Applies the next time the game starts.%s",
+             name_pending ? "\n\nRestart the game to apply." : "");
+    opt_text("Player name", g_settings.player_name, sizeof g_settings.player_name, "Link", name_desc);
+}
+
 // Mods (runtime/mods.h): the folders in mods/ with game files, each on or off (applies the next time the game starts);
 // a known code mod (runtime/codemod.h) runs as the game's fourth module - one at a time, 1.0.0 only.
 static void tab_mods(float scale) {
@@ -1966,8 +2001,9 @@ static void tab_mods(float scale) {
                     k += snprintf(d + k, sizeof d - k, "Another code mod is on, and only one can run: while both are on, "
                                   "neither does. Switch one off.\n\n");
                 else
-                    k += snprintf(d + k, sizeof d - k, "%s\n\n", m->on ? "Its code runs with the game's."
-                                                                          : "Its code is off.");
+                    k += snprintf(d + k, sizeof d - k, "%s%s\n\n", m->on ? "Its code runs with the game's." : "Its code is off.",
+                                  // (a code mod that reaches a server: the Online setting lets it, off as the vanilla Switch)
+                                  m->on && !g_settings.online ? " It needs Online (below) on to reach a server." : "");
             } else if (m->code_state == MOD_CODE_NEEDS_GAME) {
                 k += snprintf(d + k, sizeof d - k, "A code mod: %s. It needs game 1.0.0, and these game files are "
                               "another version, so it can't run.\n\n", m->code_name);
@@ -2005,6 +2041,7 @@ static void tab_mods(float scale) {
         if (opt_toggle(m->name, &on, true, d)) mods_set_on(i, on);
         ImGui::PopID();
     }
+    online_section();
     opt_section("Folder");
     char url[1600];
     if (opt_action("Open mods folder", "", how) && mods_dir_url(url, sizeof url)) SDL_OpenURL(url);

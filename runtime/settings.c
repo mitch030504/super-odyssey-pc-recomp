@@ -161,6 +161,41 @@ bool settings_handheld(void) {
     }
     return h;
 }
+// Cut: the first k bytes of s, a character whole at the end and nothing after it (its UTF-8 sequence: a lead byte and
+// its continuation bytes), k <= cap. Copies them to out (cap + 1 bytes) and returns k.
+static size_t utf8_cut(const char *s, char *out, size_t cap) {
+    size_t i = 0, cut = 0;
+    while (s[i]) {
+        unsigned char c = (unsigned char)s[i];
+        // (each mask in parentheses: a leading byte's length from its high bits - 1, 2, 3 or 4 bytes)
+        size_t len = (c & 0x80) == 0 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 1;
+        size_t k = 1;
+        for (; k < len; k++)
+            if (((unsigned char)s[i + k] & 0xc0) != 0x80) break;  // (not UTF-8 there: its first byte alone)
+        bool whole = k == len;  // (the string's end in the middle of a sequence: its bytes left out)
+        len = whole ? len : 1;
+        if (i + len > cap) break;
+        i += len;
+        if (whole) cut = i;
+    }
+    memcpy(out, s, cut);
+    out[cut] = 0;
+    return cut;
+}
+// The account nickname (services/acc.c): ODYSSEY_PLAYER_NAME, else the setting, else "Link" - the vanilla Switch's -
+// cut to what a server is shown (the Switch's account nickname: 32 bytes of UTF-8, never a character split). Read once,
+// as the game and a code mod ask for it at boot: a change applies at the next start. Cut from the source: a snprintf
+// into a buffer first leaves a longer name's character's first byte at its end.
+static char g_player_name[33];
+static bool g_player_name_read;  // (file scope: tests/settings_player_name_test.c starts over)
+const char *settings_player_name(void) {
+    if (!g_player_name_read) {
+        g_player_name_read = true;
+        const char *e = getenv("ODYSSEY_PLAYER_NAME");
+        utf8_cut(e && *e ? e : g_settings.player_name[0] ? g_settings.player_name : "Link", g_player_name, sizeof g_player_name - 1);
+    }
+    return g_player_name;
+}
 static const char *const warmups[WARMUP_COUNT] = {"auto", "normal", "long"};
 
 void settings_warmup_budget(unsigned *ms, unsigned *mb) {
@@ -276,10 +311,10 @@ void settings_set_mod_off(const char *id, bool off) {
     g_mod_off[g_nmod_off++] = strdup(id);
 }
 
+static bool g_settings_loaded;  // (file scope: tests/settings_player_name_test.c starts over)
 void settings_load(void) {
-    static bool loaded;
-    if (loaded) return;
-    loaded = true;
+    if (g_settings_loaded) return;
+    g_settings_loaded = true;
     // Steam Deck: fitted to its screen unless chosen otherwise (the settings file, read below, wins)
     if (plat_is_steam_deck()) settings_steam_deck();
     FILE *f = fopen(SETTINGS_FILE, "r");
@@ -459,6 +494,9 @@ void settings_load(void) {
         else if (!strcmp(key, "texture_detail")) g_settings.texture_detail = atoi(val) < 0 ? 0 : atoi(val) > 2 ? 2 : atoi(val);
         else if (!strcmp(key, "low_gpu_memory")) g_settings.low_gpu_memory = atoi(val) != 0;
         else if (!strcmp(key, "gpu")) snprintf(g_settings.gpu, sizeof g_settings.gpu, "%s", strcmp(val, "auto") ? val : "");
+        // (the nickname as typed: spaces inside it stay, only the line's ending was trimmed. 32 bytes at most - a
+        // character cut there is dropped where it is used, settings_player_name)
+        else if (!strcmp(key, "player_name")) snprintf(g_settings.player_name, sizeof g_settings.player_name, "%s", val);
         else if (!strcmp(key, "hdr")) g_settings.hdr = atoi(val) != 0;
         else if (!strcmp(key, "hdr_peak")) g_settings.hdr_peak = clampi(atoi(val), 400, 10000);
         else if (!strcmp(key, "hdr_game_white")) g_settings.hdr_game_white = clampi(atoi(val), 80, 500);
@@ -645,6 +683,7 @@ void settings_save(void) {
     fprintf(f, "memory = %s\n", g_settings.memory == MEMORY_NORMAL ? "normal" : g_settings.memory == MEMORY_LOW ? "low" : "auto");
     fprintf(f, "low_gpu_memory = %d\n", g_settings.low_gpu_memory);
     fprintf(f, "gpu = %s\n", g_settings.gpu[0] ? g_settings.gpu : "auto");
+    fprintf(f, "player_name = %s\n", g_settings.player_name);
     fprintf(f, "hdr = %d\n", g_settings.hdr);
     fprintf(f, "hdr_peak = %d\n", g_settings.hdr_peak);
     fprintf(f, "hdr_game_white = %d\n", g_settings.hdr_game_white);
@@ -798,6 +837,7 @@ bool settings_restore_switch(char *backup, size_t backup_size) {
     KEEP(online);
 #undef KEEP
     memcpy(g_settings.gpu, keep.gpu, sizeof keep.gpu);
+    memcpy(g_settings.player_name, keep.player_name, sizeof keep.player_name);
     settings_save();
     LOG("[settings] restored the defaults (as the Switch)%s%s\n", backup && backup[0] ? "; the old settings kept as " : "",
         backup && backup[0] ? backup : "");

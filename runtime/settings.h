@@ -198,11 +198,13 @@ typedef struct {
     bool online;         // the console has a network: nn::nifm says so, so the game's online features may run
                          // (hle/nifm.c; its sockets and lookups go through services/bsd.c, services/sfdnsres.c).
                          // Off by default: vanilla, as on a Switch with no connection. ODYSSEY_ONLINE=0/1 overrides
-                         // it. (No menu entry yet: a later task adds one.)
+                         // it (the menu's Mods tab: Online).
     bool config_at_start;  // the configuration page before the game at every start (runtime/ui/setup.mm config_run)
     bool check_updates;  // look for a newer release at start (runtime/updater.c)
     char gpu[128];       // the graphics card by its Vulkan name, "" = automatic (nvn/vulkan/device.c; read at start;
                          // ODYSSEY_GPU=<index> overrides)
+    char player_name[33];  // the account nickname the game and a code mod's server see, as the Switch account's: at
+                           // most 32 bytes of UTF-8; "" = Link (settings_player_name; services/acc.c; read at start)
     // HDR (nvn/vulkan/device.c swapchain, exec.c present_view and the game's HDR composite, maxwell/translate.c
     // comp_hdr): an HDR10 window (PQ, BT.2020) where the display offers it, and the game's own highlights kept above
     // SDR white instead of its tone curve flattening them (native, not an expansion of the finished picture)
@@ -271,6 +273,9 @@ bool settings_restore_switch(char *backup, size_t backup_size);
 // The console mode in effect this run (read once: a change applies at the next start; ODYSSEY_HANDHELD=1 / =0 overrides)
 bool settings_handheld(void);
 bool settings_online(void);  // the setting `online`, or ODYSSEY_ONLINE=0 / 1 (vanilla: false)
+// The account nickname (services/acc.c; a code mod's server shows it): ODYSSEY_PLAYER_NAME, else the setting
+// `player_name`, else "Link"; at most 32 bytes of UTF-8 (a character is never split)
+const char *settings_player_name(void);
 // The game's dynamic resolution this run (read once; ODYSSEY_GAME_DYNRES=0 / =1 overrides)
 bool settings_game_dynres(void);
 // The language code to serve the game ("es", "en-US", ...): the setting, or the host locale for LANG_AUTO
