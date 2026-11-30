@@ -1,7 +1,7 @@
-# Nextendo Network client + SMOO-Plus SR-1.0.0 (plan, approved 2026-11-30, not started)
+# Nextendo Network client + SMOO-Plus SR-1.0.0 (plan approved 2026-11-30; phase 1 in progress)
 
-Status: **nothing of this plan is implemented yet**. It was researched and approved by the owner on 2026-11-30, and the
-session ended (low quota) before any code. Start at "Order and workers" below. Sources:
+Status: **phase 1 started 2026-11-30** (second session). See "Progress" right below; the plan text after it is the
+approved plan, unchanged except where Progress says otherwise. Sources:
 - Nextendo integration guide: https://wiki.nextendo.network/integration (its text is in the wiki's
   `assets/js/pages/integration-guide.js`; the developer reference is `developers-docs.js`).
 - Signed game catalog: https://nextendo.network/service-catalog/v1/game-catalog (SMO entry: exact 1.4.1).
@@ -11,6 +11,86 @@ session ended (low quota) before any code. Start at "Order and workers" below. S
 - Precedent: github.com/Vnnc1/MK8-online, docs/en/log/nextendo.md (a static recomp's Nextendo client; stopped at TLS trust).
 - SMOO-Plus: github.com/SMOO-Plus/SMOO-Plus (release SR-1.0.0, branch speedrun-clean); servers
   github.com/KleinTimmi/Smoo-Plus-Server (master = speedrun packet set) and github.com/Sanae6/SmoOnlineServer.
+
+## Progress (2026-11-30, second session)
+
+**Owner decisions this session**
+- Claude orchestrates opencode workers (`opencode run -m mistral/deepseek-v4-1-flash-1017#max`; from the third session
+  on `opencode-go/deepseek-v4.1-flash#max`, the owner's pick after the first one went away): each in its own
+  remote-less local clone under `~/sopr-wk/<task>`, fixed file list, no git; Claude reviews every hunk, builds, tests and
+  commits.
+- The owner has **no Steam Deck** (AI-HANDOFF's Deck sections are another owner's history).
+- SMOO-Plus co-op "over Nextendo" is not possible on Nextendo's service: its Super Mario Odyssey server only stores
+  Balloon World data (no live session, lobby or P2P), SMOO-Plus speaks its own protocol to SMOO servers, and SR-1.0.0 is
+  built for game 1.0.0 only while Nextendo accepts only "1.4.1". **Owner: use the public smoo.it servers** (done, below).
+- The trace uses a downloaded community 100% save (gamebanana.com/mods/49049, md5 3d473cbe…), kept read-only as
+  `~/sopr-test-141/save-complete/`.
+
+**Done (local commits on `smoo-plus`)**
+- 5a9177e `ODYSSEY_TRACE_IPC=1` (one line per service command) and an `ssl` trace stub (`ODYSSEY_SSL_TRACE=1`).
+- 99470b1 SR-1.0.0 manifest (`tools/mod_sites.py --release SR-1.0.0`): 39 sites, nothing unresolved.
+- 69ba54d SR-1.0.0 is a known code mod (sha256 552e8cb3…, the same `subsdk4` in both release zips).
+- 1e96f3e TLS client layer on vendored Mbed TLS 3.6.8 (`runtime/net/tls.c`) with Nextendo's two pinned roots
+  (`data/nextendo/`, fingerprints checked against the integration guide); not wired to the game yet.
+- 3e0602d smoo.it server picker: Mods > Online > Server (live list from api.smoo.it); the mod's server keyboards come
+  filled in with the pick.
+- 39cf764 `tools/gen.py`: in a code mod's module, a direct `b`/`bl` to a zero word of the image (SR-1.0.0 calls its
+  static trampoline backups with `bl backup`, 392 times) goes through `rt_dispatch`, so the resolver runs the hooked
+  function's original (it trapped at 0x7003800308 before). Vanilla code byte-identical (`check_vanilla.sh` 0). And the
+  Makefile's `gen-codemod` generates the vanilla subsdk0 a fresh `make codemod` was missing.
+- **SR-1.0.0 runs:** client A (`~/sopr-test-sr-a`, fresh save) boots, resolves the backups, answers the mod's server
+  keyboards and connects to the local vanilla server ("Client SrA ... connected"). Not yet: two clients together, the
+  ImGui menu, checkpoint / regional-coin sync, a smoo.it server (needs the owner's OK: real public servers).
+
+**Next (in order)**
+1. ~~Owner: pick the worker model.~~ Done (third session, 19:40): `opencode-go/deepseek-v4.1-flash#max`.
+2. Relaunch the two ready briefs in their clones: `~/sopr-wk/briefs/we-dns.md` (B1 DNS redirection, `~/sopr-wk/we-dns`)
+   and `~/sopr-wk/briefs/wf-ssl.md` (the real `ssl` service on `tls.c`, `~/sopr-wk/wf-ssl`); both also add the
+   `nextendo` setting from `~/sopr-wk/briefs/shared-nextendo-setting.md` (identical code: keep one copy when merging).
+3. A6: two SR clients on the local server (`-a` and `-b`, different `ODYSSEY_PLAYER_NAME`), then the mod's menu and
+   checkpoint / coin sync with scripted input; then (with the owner's OK) one short session on a smoo.it server.
+4. B0b: a trace run that reaches Luigi's Balloon World and a ranking (jump rope / volleyball) with the 100% save; the
+   game first shows update notifications (press A).
+5. B3 (Nextendo account client, `runtime/net/nextendo.c`) and B4 (`acc` id_token) as worker briefs; Ed25519 for the
+   catalog needs a vendored verifier (mbedTLS has none).
+6. Owner: Nextendo account + app (client ID), and a 1.4.1 update dump (the current one is 1.3.0, see Findings).
+
+**Findings**
+- **Game version (important for Nextendo):** the owner's update NSP (v262144) says display version **1.3.0** in its
+  `control.nacp`; its main is build `b424be15`, the build `runtime/loader.c` labels "v1.4.1". Real 1.4.0 (2025-06-03)
+  and 1.4.1 (2025-06-24) updates exist (Switch 2 compatibility, reportedly no game changes). Nextendo's catalog accepts
+  only "1.4.1", and `tv` must be the game's real display version, so with this update the catalog refuses it. Needed:
+  the owner's own 1.4.1 update dump, then check its main build id (same `b424be15`, or a new build the recomp has to
+  learn). `tv` is never faked.
+- **B0a, static (1.3.0 modules):** no `jku`, JWKS or RS256 code: the game does **not** verify the id_token itself (the
+  feared blocker is gone). It calls `IsNetworkServiceAccountAvailable`, `EnsureNetworkServiceAccountAvailable`,
+  `GetNetworkServiceAccountId`, `EnsureNetworkServiceAccountIdTokenCacheAsync`, `LoadNetworkServiceAccountIdTokenCache`
+  (NEX's `AcquireNsaIdTokenClient`). NEX clients: Authentication, SecureConnection, TicketGranting, DataStore
+  (Balloon World), Ranking (the jump-rope / volleyball leaderboards), Utility; transport PRUDP over WebSocket (`wss://`)
+  to `g%08x-%%.s.n.srv.nintendo.net`. `nn::ssl` comes from the SDK, which has no ALPN call (the runtime adds
+  `http/1.1`). Friends: only `GetProfileList`. Also bcat and prepo.
+- **B0b, boot trace** (`ODYSSEY_TRACE_IPC=1 ODYSSEY_SSL_TRACE=1`, the 100% save, Online on): at boot the game opens
+  `ssl` (SetInterfaceVersion 3), `bsd:u` (RegisterClient), `bcat:u` (cmds 0, 1), `friend:u` (cmd 0, the generic stub),
+  `acc:u0`, `prepo:u` 10103. The save loads (update-notification screens first). Not yet done: a run that reaches
+  Balloon World and the rankings (input to Luigi / the jump rope).
+- **SR-1.0.0 / LibHakkun 6c232a22:** OS edges unchanged (`test-codemod-os` 71/71 with SR). Hook backups are now a
+  static 5-word block per hook that relocates the overwritten word; all 30 SR trampoline targets start with a plain
+  instruction, so they are `{original, B T+4}` and the runtime's resolver needs no change for SR-1.0.0.
+- **smoo.it** (api.smoo.it/servers.json): ~15 public servers, ports 1027-1029, running Sanae6's SmoOnlineServer.
+  SR-1.0.0 keeps the vanilla packet types 0-12 and header; its types 13-16 (regional coins, checkpoints, moon rock,
+  game start) are forwarded by that server (logged as unknown), so they sync between SR players without server state.
+
+**Test setup on this PC**
+- `~/sopr-test-141` (the updated game): app built with
+  `make B=~/sopr-test-141/build DEPS=~/sopr-test-141/deps SHADERC=-lshaderc_shared` (`deps/lib/libzstd.a` is a link to
+  the system's `libzstd.so`: no static zstd here). Game imported with the app's own setup switches
+  (`ODYSSEY_SETUP_PICK/UPDATE/KEYS/START`, `ODYSSEY_SETUP_EXIT_WHEN_DONE`), started from the checkout with
+  `ODYSSEY_CC=/usr/bin/clang` so the dev generator is found.
+- `~/sopr-test-sr-a`, `~/sopr-test-sr-b` (SR-1.0.0 clients, game 1.0.0 via `extracted -> ~/sopr-test-100/extracted`):
+  start them **from the checkout** (the manifest is found relative to the working folder) with
+  `ODYSSEY_GAME_LIB=$PWD/build/sr/odyssey_game.so` (the modded library is `build/sr/odyssey_game-552e8cb3.so`).
+- Local vanilla server: Sanae6/SmoOnlineServer c1ef321 built in the session scratchpad, on 127.0.0.1:1031 (1027 is
+  held by the previous session's Smoo-Plus-Server 0.5-pre, still running).
 
 ## Context
 

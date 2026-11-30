@@ -6,6 +6,11 @@ your job is to make measurable progress toward the goals below and to prove it w
 
 Last updated 2026-11-15, on branch `linux-deck` at commit 6734b81 plus the dev-loop scripts.
 
+> **Note (2026-11-30): the current owner has no Steam Deck.** The Deck numbers, the Deck loop (`tools/deck_dev.sh`) and
+> "the owner's Deck / saves" below are the project's history from before; don't plan work that needs a Deck or ask the
+> owner to run one. This PC is Linux (CachyOS, Radeon RX 9070 XT); test copies live in `~/sopr-test-*`. The current
+> track (branch `smoo-plus`): [NEXTENDO.md](NEXTENDO.md), "Progress".
+
 ---
 
 ## 1. The goals (in the owner's words, turned into targets)

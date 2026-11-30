@@ -1,36 +1,35 @@
 # Current Plan
 
 ## Active Work
-**Nextendo Network client + SMOO-Plus SR-1.0.0** (branch `smoo-plus`): approved by the owner 2026-11-30, not started.
-- Plan: `docs/NEXTENDO.md` (full steps, sources, verification)
-- Background: `docs/SMOO-PLUS-PORT.md` (the code-mod machinery this builds on)
+**Nextendo Network client + SMOO-Plus SR-1.0.0** (branch `smoo-plus`): phase 1 done 2026-11-30; phase 2 ready.
+- Plan + Progress + Next: `docs/NEXTENDO.md`. Background: `docs/SMOO-PLUS-PORT.md`.
+- Owner decisions 2026-11-30: SMOO co-op on the smoo.it servers; Claude orchestrates opencode workers; no Steam Deck.
 
 ## Task Status
 | Task | Status | Agent | Date |
 |------|--------|-------|------|
-| SMOO-Plus 0.6.0-pre port (lift, live sites, OS edges, networking) | done | claude | 2026-11-30 |
-| Two recomp clients + ImGui menu + Online/Player name menu + `make codemod` | done | claude | 2026-11-30 |
-| Feasibility: SMOO latest commit / Nextendo admission | done | claude | 2026-11-30 |
-| A1 SR-1.0.0 release + source into `.refs/`, LibHakkun diff, OS edges re-check | pending | — | — |
-| A2 SR-1.0.0 manifest via `tools/mod_sites.py` → `data/mods/smoo-plus/SR-1.0.0.json` | pending | — | — |
-| A3-A4 CodeMod table entry + `make codemod` build | pending | — | — |
-| A5 server pairing (KleinTimmi master vs Sanae6) + local server | pending | — | — |
-| A6 bring-up: boot, menu, two clients, checkpoint/coin sync | pending | — | — |
-| B-prep 1.4.1 test copy (read-only from NSP + update) | pending | — | — |
-| B0 spike: trace SMO 1.4.1's online flow (services, hosts, jku/JWKS?) | pending | — | — |
-| B1 DNS redirection (`sfdnsres.c`) | pending | — | — |
-| B2 `ssl` service on vendored mbedTLS, Nextendo roots pinned | pending | — | — |
-| B3 Nextendo account client (`runtime/net/nextendo.c`: OAuth PKCE, nx2 token, catalog) | pending | — | — |
-| B4 `acc` id_token (RS256 JWT with `nnex`, `tv`) | pending | — | — |
-| B5 nifm/friends as needed; B6 menu (Nextendo account) | pending | — | — |
+| SMOO-Plus 0.6.0-pre port, two clients, menu, `make codemod` | done | claude | 2026-11-30 |
+| A1 SR-1.0.0 release + source, LibHakkun 6c232a22 diff | done | claude | 2026-11-30 |
+| A2 SR-1.0.0 manifest (99470b1) | done | claude + W-A | 2026-11-30 |
+| A3 known mod (69ba54d), A4 modded library + backup-call fix (39cf764) | done | claude | 2026-11-30 |
+| A5 servers: smoo.it public list + picker (3e0602d); local Sanae6 server for tests | done | claude + W-D | 2026-11-30 |
+| A6 bring-up: one SR client connects locally | done | claude | 2026-11-30 |
+| A6 two SR clients, mod menu, checkpoint/coin sync; smoo.it live (owner OK) | pending | — | — |
+| B-prep 1.4.1 test copy (`~/sopr-test-141`, really 1.3.0) + 100% save | done | claude | 2026-11-30 |
+| B0a static trace (no local id_token check; NEX DataStore/Ranking over wss) | done | claude | 2026-11-30 |
+| B0b IPC/ssl trace switches (5a9177e); boot trace | done | claude + W-B | 2026-11-30 |
+| B0b trace run to Balloon World / rankings | pending | — | — |
+| B1 DNS redirection (brief `~/sopr-wk/briefs/we-dns.md`) | running (W-E) | — | — |
+| B2 TLS layer (1e96f3e) | done | claude + W-C | 2026-11-30 |
+| B2 ssl service on tls.c (brief `wf-ssl.md`) | running (W-F) | — | — |
+| B3 Nextendo account client, B4 acc id_token, B5 nifm/friends, B6 menu | pending | — | — |
 | Live Balloon World test with the owner's account | blocked | — | — |
 
 ## Blockers
-- Live Nextendo tests need the **owner** to create a Nextendo account (verified e-mail, linked Discord) and register a
-  public app (`game.matchmaking`, redirect `http://127.0.0.1/callback`), then hand over the client ID.
-- Unknown until B0: whether SMO verifies the BAAS id_token locally (would need Nextendo's guidance for third-party keys).
+- Nextendo accepts only "1.4.1"; the owner's update is 1.3.0 → owner's 1.4.1 dump. Owner's Nextendo app client ID.
 
 ## Key Decisions
-- SMOO-Plus → SR-1.0.0 (0.6.0-pre stays recognised) → see `decisions/2026-11-30-smoo-plus-sr-1.0.0.md`
-- Nextendo client for game 1.4.1, own implementation (Nextendo code is PolyForm Shield) → see `decisions/2026-11-30-nextendo-client.md`
-- SMOO-Plus port approach (lift the official binary, live sites) → see `decisions/2026-11-29-smoo-plus-port.md`
+- SMOO co-op on smoo.it servers → `decisions/2026-11-30-smoo-it-servers.md`
+- SMOO-Plus → SR-1.0.0 (0.6.0-pre stays) → `decisions/2026-11-30-smoo-plus-sr-1.0.0.md`
+- Nextendo client for the updated game, own implementation → `decisions/2026-11-30-nextendo-client.md`
+- SMOO-Plus port approach → `decisions/2026-11-29-smoo-plus-port.md`

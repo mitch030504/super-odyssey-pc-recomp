@@ -12,3 +12,7 @@ Feasibility done; owner approved docs/NEXTENDO.md (Nextendo client on 1.4.1 + SM
 **Files:** see sessions/2026-11-30/161519-claude-smoo-plus-and-nextendo-plan.md
 **Next:** docs/NEXTENDO.md B0 trace spike (needs a 1.4.1 test copy) + A1-A2 (SR-1.0.0 manifest); owner registers the Nextendo app.
 ---
+
+## 2026-11-30 18:03 CET — Claude (Opus 5.5), aisw profile 4 setup
+Set up aisw Claude profile 4 (~/.aisw/profiles/claude/4) to share plugins and skills with the other profiles. No project files changed.
+---
