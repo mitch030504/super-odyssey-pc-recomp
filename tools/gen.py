@@ -76,6 +76,15 @@ class Module:
     def word(self, a):
         return self.words[(a - self.lo) // 4]
 
+    def direct(self, a):
+        """Whether a direct b/bl to a may call the lifted function there. Not in a code mod's module (--br-all) when the
+        image has a zero word there: that is a LibHakkun trampoline backup (SMOO-Plus SR-1.0.0, LibHakkun 6c232a22: a
+        static 5-word block in .text.trampolines_static whose address the mod's code knows, so clang emits `bl backup`
+        to call a hook's original). LibHakkun writes the block at run time; the lifted copy is the image's zeros (a trap).
+        Such a call goes through rt_dispatch, whose resolver (runtime/dispatch.c rt_tramp_lookup) runs the hooked
+        function's lifted original. Vanilla modules are never --br-all, so their code doesn't change."""
+        return self.in_text(a) and not (self.br_all and self.word(a) == 0)
+
     def lift(self, a):
         ins = self.cache.get(a)
         if ins is None:
@@ -400,7 +409,7 @@ class Module:
             return [f'if ({ins.cond}) {{ {jump(ins.target)} }}']
         if k == 'bl':
             t = ins.target
-            if self.in_text(t):
+            if self.direct(t):
                 refs.add(t)
                 return [f'c->x[30] = {hx(a + 4)}; {fname(t)}(c);']
             return [f'c->x[30] = {hx(a + 4)}; c->pc = {hx(t)}; rt_dispatch(c);']
@@ -440,7 +449,7 @@ class Module:
         def jump(t):
             if entry <= t < end:
                 return f'goto L_{t:x};'
-            if not self.in_text(t):
+            if not self.direct(t):
                 return f'c->pc = {hx(t)}; __attribute__((musttail)) return rt_dispatch(c);'
             refs.add(t)
             return f'__attribute__((musttail)) return {fname(t)}(c);'
@@ -488,7 +497,7 @@ class Module:
                 out.append(f'    if ({ins.cond}) {{ {jump(ins.target)} }}')
             elif k == 'bl':
                 t = ins.target
-                if self.in_text(t):
+                if self.direct(t):
                     refs.add(t)
                     out.append(f'    c->x[30] = {hx(a + 4)}; {fname(t)}(c);')
                 else:
