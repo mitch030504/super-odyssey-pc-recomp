@@ -129,5 +129,10 @@ the same servers. Owner's decisions:
 - Linux only. Windows and macOS have no alias mapping yet, so a code mod is switched off there (`codemod_off`).
 - Untested: twists and gamemodes in play (in 0.6.0-pre neither patches game code at run time: every site is written
   at boot), the mod's settings window.
-- Later: SR-1.0.0 (protocol family 2), and game 1.4.1. SMOO's `VersionList.sym` calls build `b424be15…` 1.3.0;
+- Later: game 1.4.1.
+
+**Next (owner, 2026-11-30): switch to SR-1.0.0**, the newest official release (speedrun-only: shared moons,
+checkpoints and regional coins, scenario sync, no gamemodes, twists or capture sync), keeping 0.6.0-pre recognised.
+The default branch's newest commit was ruled out: no official build, a changed cap packet layout (can't play with
+0.6.0-pre players) and no matching server release. Steps: [NEXTENDO.md](NEXTENDO.md), Part A. SMOO's `VersionList.sym` calls build `b424be15…` 1.3.0;
   check that first.

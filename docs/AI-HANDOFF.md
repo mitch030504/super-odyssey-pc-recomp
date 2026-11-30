@@ -65,6 +65,9 @@ standing rule for every change.
 - The official SMOO-Plus 0.6.0-pre mod binary is lifted and run as a fourth guest module, on game 1.0.0 and Linux.
   Two recomp clients on a local Smoo-Plus server see each other. Design, status, how to run a test client, and
   what is left: [SMOO-PLUS-PORT.md](SMOO-PLUS-PORT.md).
+- **Next (approved 2026-11-30, not started): [NEXTENDO.md](NEXTENDO.md).** Make the recomp a Nextendo Network client
+  (the game's own online, Luigi's Balloon World, on game 1.4.1, which Nextendo's signed catalog accepts), and switch
+  SMOO-Plus to its official SR-1.0.0 release. The owner registers the Nextendo account and app; Claude never does.
 
 ### Steam Deck numbers
 - Scripted Bonneton walk (bench below), defaults: **56-60 FPS** (was 42-46 before the fixes).
