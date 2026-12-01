@@ -131,7 +131,10 @@ the same servers. Owner's decisions:
 - The player-facing build: `runtime/gamebuild.c` doesn't lift `subsdk4` or pass `--sites` / `--br-all` yet (see
   `.refs/parked/w2b-gamebuild-setup.diff`). The Makefile's dev path is done: `make codemod CODEMOD=… SITES=…` builds
   the modded library (one library, all four modules, its own id).
-- Linux only. Windows and macOS have no alias mapping yet, so a code mod is switched off there (`codemod_off`).
+- (Since done: Windows maps the aliases with placeholders and section views, macOS with Mach VM remaps; on both only
+  the recomp fork's SMOO-Plus build runs, whose aliases are 64 KB-congruent. macOS keeps 0xFC0000000-0x7000000000
+  reserved in every process, so there the rtld slot is a separate 16 MB reservation below 0xF00000000 and the
+  window is upstream's; Linux and Windows keep rtld at 0x6FFF000000.)
 - Untested: twists and gamemodes in play (in 0.6.0-pre neither patches game code at run time: every site is written
   at boot), the mod's settings window.
 - Later: game 1.4.1.
@@ -378,5 +381,8 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   120 FPS frames) A's coin counter was half drawn; four repeats with the same settings and timing and upstream itself
   never showed it - not reproducible. Frame generation (Windows only): under Proton FSR frame generation + the FSR 3
   upscaler crawls at 1-5 FPS and never engages, the vanilla game the same - not testable here, needs a Windows PC.
-- *Not verified:* macOS code mods (off); the whole game with a GPU on real Windows hardware (none here: the game ran
+- macOS (2026-12-01): the Mach VM aliases and the start-up reservation tested natively on GitHub's Apple Silicon
+  runner (`make test-mac-native`, 43 checks; macos-build.yml runs it), the runtime compiles and the DMG builds. A probe
+  on macOS 15.8 and 26.7 found the reserved range that kept the app with the rtld slot at 0x6FFF000000 from starting.
+- *Not verified:* playing on a Mac (no Mac here: the mod's menus through Metal, a connection); the whole game with a GPU on real Windows hardware (none here: the game ran
   under Proton, the Windows-specific runtime parts natively on the CI's Windows machine).
