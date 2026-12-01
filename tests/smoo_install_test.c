@@ -8,21 +8,32 @@
 //
 // The real runtime files run (smoo_install.c, mods.c, codemod.c, codemod_modules.c, code_patches.c, nxcrypto.c); the
 // app's parts they ask for (the data root, settings, the loader's readers, localization, the process calls the unpacking
-// needs) are here. The mods' scan answers once per process, so each of its cases runs in a forked child.
+// needs) are here. The mods' scan answers once per process, so each of its cases runs in a child of its own: forked on
+// Linux and macOS, this program again with SMOO_TEST_SCAN=<the case> on Windows, which has no fork().
+//
+// It runs on all three hosts (`make test-smoo-install`): on Windows the unpacking is the system's own tar.exe
+// (C:\Windows\System32\tar.exe, bsdtar - runtime/smoo_install.c's extractor, not one found on the PATH), so the test
+// spawns the very program the app does.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <ftw.h>
 #include <signal.h>
-#include <spawn.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <process.h>  // (_spawnl: a scan case is this program again)
+#include <windows.h>
+#include <shellapi.h>
+#else
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 
 #include "../runtime/codemod.h"
 #include "../runtime/download.h"
@@ -34,7 +45,9 @@
 #include "../runtime/settings.h"
 #include "../runtime/smoo_install.h"
 
-extern char **environ;
+#ifndef _WIN32
+extern char **environ;  // (posix_spawn's, below; Windows' environ is a macro of its own)
+#endif
 
 static int g_fail;
 static char g_out[600];   // this run's folder: what the test removes
@@ -51,17 +64,22 @@ static void check(int ok, const char *fmt, ...) {
 }
 
 static void rm_rf(const char *p) {
-    char cmd[1200];
     if (!g_out[0] || strncmp(p, g_out, strlen(g_out))) { fprintf(stderr, "refusing to remove %s\n", p); exit(2); }
+#ifdef _WIN32
+    struct stat sb;  // (plat_remove_tree refuses a path that isn't there; rm -rf doesn't)
+    if (stat(p, &sb) == 0 && !plat_remove_tree(p)) { fprintf(stderr, "couldn't remove %s\n", p); exit(2); }
+#else
+    char cmd[1200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s'", p);
     if (system(cmd) != 0) {}
+#endif
 }
 
 static void mkdir_p(const char *p) {
     char dir[1024];
     snprintf(dir, sizeof dir, "%s", p);
     for (char *s = dir + 1; *s; s++)
-        if (*s == '/') { *s = 0; mkdir(dir, 0755); *s = '/'; }
+        if (*s == '/' || *s == '\\') { char sep = *s; *s = 0; mkdir(dir, 0755); *s = sep; }
     mkdir(dir, 0755);
 }
 
@@ -187,7 +205,78 @@ bool download_https_file(const char *url, const char *path, uint64_t limit, Down
     return false;
 }
 
-// ---- runtime/platform.h's process calls (platform/linux.c's, for the test: the unpacking runs bsdtar for real)
+// ---- runtime/platform.h's process calls (platform/linux.c's and platform/windows.c's, for the test: the unpacking runs
+// the system's tar for real)
+#ifdef _WIN32
+// runtime/codemod.c's data_roots looks for a copy next to the program (build/ here: there is none)
+bool plat_exe_path(char *buf, size_t size) {
+    DWORD n = GetModuleFileNameA(NULL, buf, (DWORD)size);
+    return n > 0 && n < size;
+}
+
+// Quote one argument the way CommandLineToArgvW / the CRT parse it back (runtime/platform/windows.c's append_arg).
+static void append_arg(char *out, size_t cap, const char *a) {
+    size_t n = strlen(out);
+    bool q = !*a || strpbrk(a, " \t\"") != NULL;
+    if (n && n + 1 < cap) out[n++] = ' ';
+    if (q && n + 1 < cap) out[n++] = '"';
+    for (const char *p = a; *p; p++) {
+        int bs = 0;
+        while (*p == '\\') { bs++; p++; }
+        int reps = !*p ? (q ? 2 * bs : bs) : *p == '"' ? 2 * bs + 1 : bs;
+        for (int i = 0; i < reps && n + 1 < cap; i++) out[n++] = '\\';
+        if (!*p) break;
+        if (n + 1 < cap) out[n++] = *p;
+    }
+    if (q && n + 1 < cap) out[n++] = '"';
+    out[n] = 0;
+}
+
+// The child's stdout and stderr on the log file, as windows.c starts one (the tar's own errors land in extract.log).
+PlatProc plat_spawn(const char *const argv[], const char *log_path, bool append_log) {
+    static __thread char cmd[8192];
+    static __thread wchar_t wcmd[8192], wlog[MAX_PATH];
+    cmd[0] = 0;
+    for (int i = 0; argv[i]; i++) append_arg(cmd, sizeof cmd, argv[i]);
+    if (!MultiByteToWideChar(CP_UTF8, 0, cmd, -1, wcmd, 8192)) return 0;
+    if (!MultiByteToWideChar(CP_UTF8, 0, log_path ? log_path : "NUL", -1, wlog, MAX_PATH)) return 0;
+    SECURITY_ATTRIBUTES sa = {.nLength = sizeof sa, .bInheritHandle = TRUE};
+    HANDLE log = CreateFileW(wlog, append_log ? FILE_APPEND_DATA : GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                             append_log ? OPEN_ALWAYS : CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (log == INVALID_HANDLE_VALUE) return 0;
+    STARTUPINFOW si = {.cb = sizeof si, .dwFlags = STARTF_USESTDHANDLES, .hStdOutput = log, .hStdError = log};
+    PROCESS_INFORMATION pi;
+    BOOL ok = CreateProcessW(NULL, wcmd, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
+    CloseHandle(log);
+    if (!ok) return 0;
+    CloseHandle(pi.hThread);
+    return (PlatProc)(intptr_t)pi.hProcess;
+}
+int plat_proc_wait(PlatProc p, bool block) {
+    DWORD w = WaitForSingleObject((HANDLE)p, block ? INFINITE : 0);
+    if (w == WAIT_TIMEOUT) return -1;
+    if (w != WAIT_OBJECT_0) return 255;  // (not a process we can wait for: ended as far as the caller is concerned)
+    DWORD code = 255;
+    GetExitCodeProcess((HANDLE)p, &code);
+    CloseHandle((HANDLE)p);
+    return code > 255 ? 255 : (int)code;  // (a crash's NTSTATUS is not "still running" (-1))
+}
+void plat_proc_kill(PlatProc p) {
+    TerminateProcess((HANDLE)p, 255);
+    WaitForSingleObject((HANDLE)p, INFINITE);
+    CloseHandle((HANDLE)p);
+}
+bool plat_remove_tree(const char *dir) {
+    // SHFileOperation wants a double-NUL-terminated path with backslashes (runtime/platform/windows.c's)
+    static __thread wchar_t w[MAX_PATH + 2];
+    int n = MultiByteToWideChar(CP_UTF8, 0, dir, -1, w, MAX_PATH);
+    if (n <= 1) return false;
+    w[n] = 0;
+    for (wchar_t *p = w; *p; p++) if (*p == L'/') *p = L'\\';
+    SHFILEOPSTRUCTW op = {.wFunc = FO_DELETE, .pFrom = w, .fFlags = FOF_NO_UI};
+    return SHFileOperationW(&op) == 0 && !op.fAnyOperationsAborted;
+}
+#else
 PlatProc plat_spawn(const char *const argv[], const char *log_path, bool append_log) {
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
@@ -220,6 +309,7 @@ static int rm_entry(const char *path, const struct stat *sb, int flag, struct FT
     return remove(path);
 }
 bool plat_remove_tree(const char *dir) { return nftw(dir, rm_entry, 16, FTW_DEPTH | FTW_PHYS) == 0; }
+#endif
 
 // ---- the files the test makes
 // The NSO at `at`, whose image ends `image` bytes from its base (loader_nso_size's answer), with build id `id` (main's:
@@ -285,8 +375,20 @@ static void wait_install(void) {
     for (int i = 0; i < 600 && smoo_install_busy(); i++) usleep(20000);  // (12 s: 2.5 MB of local file)
 }
 
-// A scan in a child (its answer is the process's first): 0 = its checks passed
-static int child_scan(int (*fn)(void)) {
+// A scan in a child (its answer is the process's first): 0 = its checks passed. Windows has no fork(): the child is
+// this program again with SMOO_TEST_SCAN=<name>, which main runs and ends with (run_scan_case).
+static int child_scan(int (*fn)(void), const char *name) {
+#ifdef _WIN32
+    char exe[MAX_PATH];
+    if (!GetModuleFileNameA(NULL, exe, sizeof exe)) return 1;
+    setenv("SMOO_TEST_SCAN", name, 1);
+    setenv("SMOO_TEST_ROOT", g_root, 1);
+    setenv("SMOO_TEST_ONLINE", g_online ? "1" : "0", 1);
+    setenv("SMOO_TEST_MOD_OFF", settings_mod_off("MySmoo/exefs") ? "MySmoo/exefs" : "", 1);
+    intptr_t rc = _spawnl(_P_WAIT, exe, exe, (char *)0);  // (the same environment, the same stdout and stderr)
+    return rc == 0 ? 0 : 1;
+#else
+    (void)name;
     pid_t pid = fork();
     if (pid < 0) return 1;
     if (pid == 0) {
@@ -296,6 +398,7 @@ static int child_scan(int (*fn)(void)) {
     int status = 0;
     waitpid(pid, &status, 0);
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+#endif
 }
 
 // The downloaded copy alone, the switch on: a switched-on code mod whose romfs/ applies - and not one of the Mods tab's
@@ -367,7 +470,36 @@ static int scan_own_off(void) {
     return g_fail ? 1 : 0;
 }
 
+#ifdef _WIN32
+// Windows: the scan case this program was started for (child_scan), run here and now - the process's first scan is
+// this one's. 0: its checks passed.
+static int run_scan_case(const char *name) {
+    static const struct { const char *name; int (*fn)(void); } cases[] = {
+        {"download_only", scan_download_only}, {"switch_off", scan_switch_off},
+        {"own_wins", scan_own_wins},           {"own_off", scan_own_off},
+    };
+    const char *root = getenv("SMOO_TEST_ROOT"), *online = getenv("SMOO_TEST_ONLINE"), *off = getenv("SMOO_TEST_MOD_OFF");
+    int (*fn)(void) = NULL;
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++)
+        if (!strcmp(cases[i].name, name)) fn = cases[i].fn;
+    if (!fn || !root || !*root) {
+        fprintf(stderr, "smoo_install_test: SMOO_TEST_SCAN=%s with SMOO_TEST_ROOT=<the data root>\n", name);
+        return 2;
+    }
+    snprintf(g_root, sizeof g_root, "%s", root);
+    g_online = !online || strcmp(online, "0") != 0;
+    if (off && *off) settings_set_mod_off(off, true);
+    int rc = fn();
+    printf("%s: %d failed\n", rc ? "FAILED" : "PASSED", g_fail);
+    return rc;
+}
+#endif
+
 int main(void) {
+#ifdef _WIN32
+    const char *scan_case = getenv("SMOO_TEST_SCAN");  // (a child_scan's: this program again, for one scan)
+    if (scan_case && *scan_case) return run_scan_case(scan_case);
+#endif
     const char *zip = getenv("SMOO_TEST_ZIP");
     const char *out = getenv("SMOO_TEST_OUT");
     if (!zip || !*zip) {
@@ -379,12 +511,26 @@ int main(void) {
         fprintf(stderr, "smoo_install_test: %s: %s\n", zip, strerror(errno));
         return 2;
     }
-    snprintf(g_out, sizeof g_out, "%s", out && *out ? out : "/tmp/sopr-smoo-install-test");
+    static char def[600];
+#ifdef _WIN32
+    char tmp[MAX_PATH];  // (%TEMP%: there is no /tmp; the CRT and tar take either separator)
+    DWORD m = GetTempPathA((DWORD)sizeof tmp, tmp);
+    if (m >= sizeof tmp) m = 0;  // (no room for it: this folder, as with a caller's SMOO_TEST_OUT)
+    for (size_t n = m; n && (tmp[n - 1] == '\\' || tmp[n - 1] == '/'); n--) tmp[n - 1] = 0;
+    snprintf(def, sizeof def, "%s/sopr-smoo-install-test", m ? tmp : ".");
+#else
+    snprintf(def, sizeof def, "%s", "/tmp/sopr-smoo-install-test");
+#endif
+    snprintf(g_out, sizeof g_out, "%s", out && *out ? out : def);
     rm_rf(g_out);
     mkdir_p(g_out);
     snprintf(g_root, sizeof g_root, "%s/data", g_out);
     mkdir_p(g_root);
+#ifdef _WIN32
+    check(_chdir(g_root) == 0, "chdir %s (the app's data root)", g_root);
+#else
     check(chdir(g_root) == 0, "chdir %s (the app's data root)", g_root);
+#endif
     game_files();
 
     // ---- 0. the start's own decision (runtime/smoo_install.c smoo_install_wanted, main.c's smoo_install_boot)
@@ -526,9 +672,9 @@ int main(void) {
     // ---- 8. what the game's scan makes of it: with the switch on, with it off, and a copy in mods/ (each in a child:
     // the scan answers once per process)
     g_online = true;
-    check(child_scan(scan_download_only) == 0, "the scan, Online multiplayer on (in the forked child)");
+    check(child_scan(scan_download_only, "download_only") == 0, "the scan, Online multiplayer on (in a child)");
     g_online = false;
-    check(child_scan(scan_switch_off) == 0, "the scan, Online multiplayer off (in the forked child)");
+    check(child_scan(scan_switch_off, "switch_off") == 0, "the scan, Online multiplayer off (in a child)");
     g_online = true;
     {
         // a known copy in mods/, as a player would install it: the release's own subsdk4
@@ -537,13 +683,19 @@ int main(void) {
         mkdir_p(mine);
         snprintf(msub, sizeof msub, "%s/subsdk4", mine);
         check(copy_file(sub, msub), "a copy in mods/ (mods/MySmoo/exefs/subsdk4)");
-        check(child_scan(scan_own_wins) == 0, "a copy in mods/, on, wins over the downloaded one (in the forked child)");
+        check(child_scan(scan_own_wins, "own_wins") == 0, "a copy in mods/, on, wins over the downloaded one (in a child)");
         settings_set_mod_off("MySmoo/exefs", true);
-        check(child_scan(scan_own_off) == 0, "switched off, the downloaded copy runs (in the forked child)");
+        check(child_scan(scan_own_off, "own_off") == 0, "switched off, the downloaded copy runs (in a child)");
         settings_set_mod_off("MySmoo/exefs", false);
     }
 
     printf("%s: %d failed\n", g_fail ? "FAILED" : "PASSED", g_fail);
-    if (!g_fail && !getenv("SMOO_TEST_KEEP")) rm_rf(g_out);  // (a failure's folder is kept, to look at)
+    if (!g_fail && !getenv("SMOO_TEST_KEEP")) {  // (a failure's folder is kept, to look at)
+#ifdef _WIN32
+        char sys[MAX_PATH];  // (Windows won't remove the folder the process is standing in: the data root's parent)
+        if (GetSystemDirectoryA(sys, sizeof sys)) _chdir(sys);
+#endif
+        rm_rf(g_out);
+    }
     return g_fail ? 1 : 0;
 }

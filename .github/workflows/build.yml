@@ -72,6 +72,22 @@ jobs:
       # Wine detection being off (make test-win-native). Before the package: a broken one fails the run in minutes.
       - name: Native Windows runtime tests (make test-win-native)
         run: make test-win-native
+      # Settings > Online's SMOO-Plus download and install, again with the parts only this machine has: WinHTTP
+      # (runtime/updater.c's download_https_file) and Windows' own tar.exe (bsdtar, Windows 10 1803 and later), which
+      # runtime/smoo_install.c's extractor names by its absolute path - not one found on the PATH, where this shell's
+      # tar is MSYS2's. The release's zip is fetched here and checked against the pinned SHA-256 in runtime/codemod.h,
+      # then tests/smoo_install_test.c installs it (and refuses damaged and cut-short copies), and
+      # tests/download_https_test.c fetches it again through WinHTTP itself (ODYSSEY_TEST_NETWORK=1; other runs skip it).
+      - name: SMOO-Plus download and installer (make test-smoo-install, WinHTTP and tar.exe)
+        env:
+          ODYSSEY_TEST_NETWORK: '1'
+        run: |
+          ZIP="$(cygpath -m "$RUNNER_TEMP")/SMOO-Plus-SR-1.0.0-recomp.zip"
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "$ZIP" \
+            "https://github.com/mitch030504/SMOO-Plus/releases/download/sr-1.0.0-recomp.1/SMOO-Plus-SR-1.0.0-recomp.zip"
+          SHA=$(sed -n 's/.*CODEMOD_SMOO_ZIP_SHA256 "\([0-9a-f]*\)".*/\1/p' runtime/codemod.h)
+          echo "$SHA  $ZIP" | sha256sum -c -
+          make test-smoo-install SMOO_ZIP="$ZIP"
       - name: Package (make dist)
         run: make -j4 dist
       - name: Contents

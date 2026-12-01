@@ -1,8 +1,8 @@
 // The HTTPS transport behind Settings > Online's download (runtime/download.h, runtime/updater.c download_https_file):
 // the real SMOO-Plus release's URL (runtime/codemod.h) into a temporary file, then its pinned size and SHA-256. It is the
 // one check of the transport itself - curl on Linux and macOS (there /usr/bin/curl), WinHTTP on Windows - and it needs
-// the network, so it only runs when ODYSSEY_TEST_NETWORK=1 (the macOS CI job's step). Without it, it says it skipped
-// and passes: a local run is offline.
+// the network, so it only runs when ODYSSEY_TEST_NETWORK=1 (the macOS and Windows CI jobs' steps). Without it, it says
+// it skipped and passes: a local run is offline.
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -10,6 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <process.h>  // (_getpid: mingw's getpid is a deprecated alias of it)
+#endif
 
 #include "../runtime/codemod.h"
 #include "../runtime/download.h"
@@ -27,6 +30,25 @@ void plat_terminate(void) {}
 
 static int g_fail;
 static int g_progress;
+
+// This process (Windows: %TEMP% and _getpid(); elsewhere: $TMPDIR and /tmp)
+static long test_pid(void) {
+#ifdef _WIN32
+    return (long)_getpid();
+#else
+    return (long)getpid();
+#endif
+}
+
+static void temp_dir(char *out, size_t cap) {
+#ifdef _WIN32
+    const char *tmp = getenv("TEMP");  // (no /tmp on Windows; the CRT and WinHTTP take either separator)
+    snprintf(out, cap, "%s/odyssey-download-test-%ld.zip", tmp && *tmp ? tmp : ".", test_pid());
+#else
+    const char *tmp = getenv("TMPDIR");
+    snprintf(out, cap, "%s/odyssey-download-test-%ld.zip", tmp && *tmp ? tmp : "/tmp", test_pid());
+#endif
+}
 
 static void check(bool ok, const char *fmt, ...) {
     va_list ap;
@@ -73,9 +95,8 @@ int main(void) {
         printf("download_https_test: skipped (ODYSSEY_TEST_NETWORK isn't 1: no network in this run)\n");
         return 0;
     }
-    const char *tmp = getenv("TMPDIR");
     char path[1200], why[256] = "";
-    snprintf(path, sizeof path, "%s/odyssey-download-test-%ld.zip", tmp && *tmp ? tmp : "/tmp", (long)getpid());
+    temp_dir(path, sizeof path);
     remove(path);
     // (the transport's own rule first: plain HTTP is refused before any process is started)
     check(!download_https_file("http://github.com/mitch030504/SMOO-Plus/releases/download/sr-1.0.0-recomp.1/"

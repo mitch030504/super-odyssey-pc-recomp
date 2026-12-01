@@ -87,6 +87,7 @@ Windows + Linux together, checkpoints and regional coins, kingdom changes, Resta
 back. Clients with different display settings play together: 120 FPS + 21:9 + 2x resolution against 60 FPS + 16:9 +
 handheld + 50% (and swapped), 4:3 - sync, name tags on the right Mario, the mod's menus, and the other player's Mario
 moving smoothly at 60 and 120 FPS (the in-between draws included). The Windows-specific runtime parts also run natively
-on Windows in CI (`make test-win-native`). macOS: built and its memory code tested on GitHub's Apple Silicon CI
-(`make test-mac-native`); not yet played on a Mac. Not yet: a Windows PC's own play-test, frame generation (Windows only;
-it can't be judged under Proton), a Steam Deck, playing with Switch or emulator players.
+on Windows in CI (`make test-win-native`), as do the SMOO-Plus installer and its WinHTTP download, with Windows' own
+`tar.exe` for the unpacking (`make test-smoo-install`). macOS: built and its memory code tested on GitHub's Apple
+Silicon CI (`make test-mac-native`); not yet played on a Mac. Not yet: a Windows PC's own play-test, frame generation
+(Windows only; it can't be judged under Proton), a Steam Deck, playing with Switch or emulator players.

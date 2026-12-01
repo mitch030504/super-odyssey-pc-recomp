@@ -653,40 +653,46 @@ endif
 # (refused, nothing half-installed, the installed copy untouched), and what the mods scan makes of the copy with the
 # switch on, with it off, and with a copy in mods/ winning over it. SMOO_ZIP=<the release's zip> (read-only): the mod's
 # GitHub release's SMOO-Plus-SR-1.0.0-recomp.zip. The real runtime files run; the app's parts they ask for are in the
-# test, and the unpacking runs bsdtar.
+# test, and the unpacking runs bsdtar (Windows: the system's own tar.exe, which is the one the app's extractor names).
 SMOO_ZIP ?=
+# Windows builds and runs these as test-win-native does (WIN_CC, WIN_TEST_RUN, WIN_TEST_LIBS: the build's own clang
+# and UCRT64 libs on a Windows host). WinHTTP is the transport there, and the unpacking is the system's
+# C:\Windows\System32\tar.exe - not one found on the PATH, this shell's being MSYS2's.
+ifeq ($(PLATFORM),windows)
+SMOO_TEST_CC   := $(WIN_CC)
+SMOO_TEST_RUN  := $(WIN_TEST_RUN)
+SMOO_TEST_LIBS := $(WIN_TEST_LIBS) -lwinhttp -lbcrypt -lshell32
+else
+SMOO_TEST_CC   := $(CC) $(OSFLAGS)
+SMOO_TEST_RUN  :=
+SMOO_TEST_LIBS := $(if $(filter macos,$(PLATFORM)),,-lpthread)
+endif
 SMOO_INSTALL_TEST := $(B)/test_smoo_install$(if $(filter windows,$(PLATFORM)),.exe)
 $(SMOO_INSTALL_TEST): tests/smoo_install_test.c runtime/smoo_install.c runtime/smoo_install.h runtime/mods.c runtime/mods.h \
 		runtime/codemod.c runtime/codemod_modules.c runtime/code_patches.c runtime/nxcrypto.c runtime/codemod.h \
 		runtime/paths.h runtime/platform.h runtime/settings.h runtime/rt.h runtime/gamelib.h runtime/code_patches.h
 	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
+	$(SMOO_TEST_CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn \
 		-DHLE_FUNCS_HASH=0x$(if $(strip $(HLE_FUNCS_HASH)),$(HLE_FUNCS_HASH),$(error HLE_FUNCS_HASH: $(HLE_FUNCS_PY) tools/hle_funcs.py --hash runtime printed nothing))ull \
 		-o $@ tests/smoo_install_test.c runtime/smoo_install.c runtime/mods.c runtime/codemod.c runtime/codemod_modules.c \
-		runtime/code_patches.c runtime/nxcrypto.c $(if $(filter macos,$(PLATFORM)),,-lpthread)
+		runtime/code_patches.c runtime/nxcrypto.c $(SMOO_TEST_LIBS)
 
 # The transport itself (runtime/updater.c's download_https_file, runtime/download.h): tests/download_https_test.c fetches
 # that release's real zip with the platform's transport (curl on Linux and macOS - /usr/bin/curl there - WinHTTP on
 # Windows) into a temporary file and checks its pinned size and SHA-256. Network only: the test skips unless
-# ODYSSEY_TEST_NETWORK=1 (the macOS CI job's step sets it), so a local or offline run still passes.
+# ODYSSEY_TEST_NETWORK=1 (the macOS and Windows CI jobs' steps), so a local or offline run still passes.
 DOWNLOAD_HTTPS_TEST := $(B)/test_download_https$(if $(filter windows,$(PLATFORM)),.exe)
 $(DOWNLOAD_HTTPS_TEST): tests/download_https_test.c runtime/updater.c runtime/download.h runtime/codemod.h runtime/nxcrypto.c \
 		runtime/settings.h runtime/platform.h runtime/rt.h runtime/updater.h runtime/version.h
 	@mkdir -p $(dir $@)
-	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
-		-o $@ tests/download_https_test.c runtime/updater.c runtime/nxcrypto.c $(if $(filter macos,$(PLATFORM)),,-lpthread)
+	$(SMOO_TEST_CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn \
+		-o $@ tests/download_https_test.c runtime/updater.c runtime/nxcrypto.c $(SMOO_TEST_LIBS)
 
-ifneq ($(filter linux macos,$(PLATFORM)),)
 .PHONY: test-smoo-install
 test-smoo-install: $(SMOO_INSTALL_TEST) $(DOWNLOAD_HTTPS_TEST)
 	@test -n "$(SMOO_ZIP)" || test -n "$$SMOO_TEST_ZIP" || { echo "test-smoo-install: SMOO_ZIP=<the SMOO-Plus release's zip>"; exit 2; }
-	SMOO_TEST_ZIP="$${SMOO_TEST_ZIP:-$(SMOO_ZIP)}" $(SMOO_INSTALL_TEST)
-	$(DOWNLOAD_HTTPS_TEST)
-else
-.PHONY: test-smoo-install
-test-smoo-install:
-	@echo "test-smoo-install: Linux and macOS only (the test's process shim and fork)"; exit 2
-endif
+	SMOO_TEST_ZIP="$${SMOO_TEST_ZIP:-$(SMOO_ZIP)}" $(SMOO_TEST_RUN) $(SMOO_INSTALL_TEST)
+	$(SMOO_TEST_RUN) $(DOWNLOAD_HTTPS_TEST)
 
 $(B)/rt/platform/windows_rc.o: runtime/platform/windows.rc runtime/platform/app.manifest docs/icon/icon.ico
 	@mkdir -p $(dir $@)
