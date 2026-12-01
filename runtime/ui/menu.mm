@@ -2035,12 +2035,15 @@ static void online_section(void) {
                         strncmp(g_settings.player_name[0] ? g_settings.player_name : "Link", name_start, 32) != 0;
     char desc[1200];
     // (each part its own translation, as the menu's other rows with a pending note: i18n.mm keys a string whole)
-    snprintf(desc, sizeof desc, "%s%s%s",
+    snprintf(desc, sizeof desc, "%s%s%s%s",
              tr("One switch for the network and for SMOO-Plus: on, the game can reach the internet, as a Switch with a "
                 "connection, and a SMOO-Plus mod in mods/ is loaded - its own game code is built at the next start (a few "
                 "minutes, once) - so players can meet on a server. Off (the default): as a Switch with no connection, and "
                 "the code of any code mod in mods/ is ignored (its files still apply). Applies the next time the game "
                 "starts."),
+             // (macOS: no shared pages for the mod's code yet, runtime/mods.h mods_code_os - the network still works)
+             mods_code_os() == CODEMOD_OS_MACOS
+                 ? tr("\n\nOn macOS: the network only - SMOO-Plus itself runs on Linux and Windows for now.") : "",
              env && *env ? tr("\n\nODYSSEY_ONLINE is set in this session's environment: this run goes by it, whatever this "
                               "says.") : "",
              online_pending ? tr("\n\nRestart the game to apply.") : "");
@@ -2093,8 +2096,14 @@ static void tab_mods(float scale) {
                 k += snprintf(d + k, sizeof d - k, "A code mod: %s. It needs game 1.0.0, and these game files are "
                               "another version, so it can't run.\n\n", m->code_name);
             } else if (m->code_state == MOD_CODE_NEEDS_OS) {
-                k += snprintf(d + k, sizeof d - k, "A code mod: %s. This build of it can't run on Windows (its memory "
-                              "mapping needs Linux); the recomp fork's build of the same release can.\n\n", m->code_name);
+                if (mods_code_os() == CODEMOD_OS_MACOS)
+                    k += snprintf(d + k, sizeof d - k, tr("A code mod: %s. It doesn't run on macOS yet, so the "
+                                  "game code isn't built with it: "
+                                  "code mods (SMOO-Plus) run on Linux and Windows for now. "
+                                  "Its files still apply.\n\n"), m->code_name);
+                else
+                    k += snprintf(d + k, sizeof d - k, "A code mod: %s. This build of it can't run on Windows (its memory "
+                                  "mapping needs Linux); the recomp fork's build of the same release can.\n\n", m->code_name);
             } else if (m->code_state == MOD_CODE_NEEDS_ONLINE) {
                 k += snprintf(d + k, sizeof d - k, "A code mod: %s. It needs Online multiplayer (SMOO-Plus) on - Mods > "
                               "Online - so its code doesn't run; the game code is the original's, and this mod's own files "
