@@ -94,3 +94,7 @@ FPS 60/120, aspect 16:9/21:9/4:3, resolution 50%/2x, handheld/docked, two client
 fine (jitter = screenshot-stall artifact, proven with a logging proxy and straight walks). Frame generation not
 testable under Proton (vanilla the same). Docs: SMOO-PLUS-PORT.md.
 ---
+## 2026-12-01 12:45 CET - claude (Opus 5.5, profile 4) - PR #224 updated with the display-settings testing
+pr/smoo-plus +8a2a2f3 (docs/smoo-plus.md: tested across mismatched display settings; plain push), #224 body: test
+section extended. #222 / #223 unchanged (nothing new for them).
+---
