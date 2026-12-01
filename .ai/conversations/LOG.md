@@ -75,3 +75,10 @@ virtualization tooling and one GPU (the Linux host's), the CI runner has no GPU 
 Needs the owner's Windows PC: the CI zip of ff1d915/e60ec47 (fork run 46597936125) + the fork mod; checklist in
 docs/SMOO-PLUS-PORT.md "Restart game, the players' build on both systems".
 ---
+## 2026-12-01 09:25 CET - claude (Opus 5.5, profile 4) - proper fork: Super Odyssey PC Recomp SMOO 1.1.0.1
+Owner: proper fork. Upstream 1.1.0 merged (480d6ac); W-AC f4c270f own name/data folder/updates, 1.1.0.1; fork main =
+SMOO line; release v1.1.0.1 (zip + AppImage, smoke-tested) and mod release sr-1.0.0-recomp.1 published; repo
+description + Issues; ci/smoo-plus removed.
+**Files:** sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md; README.md; docs/release-notes-1.1.0.1.md
+**Next:** real-Windows play-test (owner); next main push / release needs the owner's OK.
+---

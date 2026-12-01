@@ -1,5 +1,10 @@
 # SMOO-Plus in the recomp (design, 2026-11-29)
 
+**2026-12-01:** this line ships as its own app from the fork mitch030504/super-odyssey-pc-recomp: **Super Odyssey PC
+Recomp SMOO 1.1.0.1** (upstream 1.1.0 merged; own name, data folder and updates). Releases: the app
+[v1.1.0.1](https://github.com/mitch030504/super-odyssey-pc-recomp/releases/tag/v1.1.0.1), the mod
+[sr-1.0.0-recomp.1](https://github.com/mitch030504/SMOO-Plus/releases/tag/sr-1.0.0-recomp.1).
+
 Goal (owner): online multiplayer with SMOO-Plus, **PC recomp players together with Ryujinx and Switch players** on
 the same servers. Owner's decisions:
 

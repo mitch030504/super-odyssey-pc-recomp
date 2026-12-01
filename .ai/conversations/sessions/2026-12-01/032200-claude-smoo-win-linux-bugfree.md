@@ -78,3 +78,13 @@ changes, test libraries rebuild) · 0f74aa3 reboot shuts host sockets as unwindi
 ## Next
 - Not verified: the whole game with a GPU on real Windows hardware; macOS code mods (off).
 - Owner: merge/release decisions (nothing pushed beyond the fork's ci/smoo-plus).
+
+## "Turn this into a proper fork" (owner, 08:30; choices: merge 1.1.0, own updates + new name, main = SMOO line, publish)
+- 480d6ac merge upstream 1.1.0 (26 commits, no conflicts; GAMELIB_ID unchanged a2bcc5d4444c7f68; tests + Linux reboot OK).
+- W-AC f4c270f: "Super Odyssey PC Recomp SMOO", own data folders, APP_UPDATE_REPO + release.sh = the fork, 1.1.0.1,
+  Discord off, package names, README fork section (I fixed Download/Issues links, removed the RecompLauncher badge,
+  softened Windows claims), docs/release-notes-1.1.0.1.md.
+- Pushed smoo-plus -> fork main (fast-forward 9d7409b..f4c270f); CI 46603398804 green; packages smoke-tested (AppImage
+  Linux, zip under Proton: mod, connect, Restart game); release v1.1.0.1 published; updater check sees it current.
+- Mod release sr-1.0.0-recomp.1 on mitch030504/SMOO-Plus (zip: CI nso/npdm + repo romfs + LICENSE + README.txt).
+- Fork repo: description, Issues enabled; ci/smoo-plus deleted; local smoo-plus tracks fork/main.

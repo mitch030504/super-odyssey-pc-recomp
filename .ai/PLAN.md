@@ -37,6 +37,7 @@ release readiness.
 | Cross-play Windows + Linux with a restart; live smoo.it Windows + Linux | done (piplup.smoo.it:1028) | claude | 2026-12-01 |
 | Release: macOS code mods | pending (off) | — | — |
 | Shipped zig under Wine/Proton (NtLockFile) (W-U) | done 575f56e (zig clang + zig cc's flags, byte-identical objects) | W-U + claude | 2026-12-01 |
+| Proper fork: own app SMOO 1.1.0.1, upstream 1.1.0 merged, fork main, releases | done f4c270f, v1.1.0.1, sr-1.0.0-recomp.1 | W-AC + claude | 2026-12-01 |
 | Cross-play with Ryujinx / Switch on one server | pending (owner) | — | — |
 
 ## Blockers

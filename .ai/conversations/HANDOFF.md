@@ -1,9 +1,17 @@
 # Agent Handoff
-Last updated: 2026-12-01 08:00 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
+Last updated: 2026-12-01 09:25 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
 
 ## Active Work
-- **SMOO-Plus SR-1.0.0 on Linux and Windows** (branch `smoo-plus`; local commits, also pushed to the owner's fork
-  `mitch030504/super-odyssey-pc-recomp` branch `ci/smoo-plus` for CI builds - standing permission, never origin/main).
+- **The fork is its own app now (owner, 2026-12-01): "Super Odyssey PC Recomp SMOO" 1.1.0.1** - upstream 1.1.0 merged
+  (480d6ac, no conflicts) + the SMOO-Plus line; own name, data folder (Linux `~/.local/share/super-odyssey-pc-recomp-smoo`,
+  macOS `io.github.mitch030504.superodysseyrecompsmoo`, Windows its own folder), updates from
+  `mitch030504/super-odyssey-pc-recomp` (f4c270f). **The fork's `main` = this line** (local `smoo-plus` tracks
+  `fork/main`; `ci/smoo-plus` deleted). Released: https://github.com/mitch030504/super-odyssey-pc-recomp/releases/tag/v1.1.0.1
+  (Windows zip + AppImage from CI run 46603398804, both smoke-tested: mod, connect, Restart game; the updater sees
+  v1.1.0.1 as current) and the mod https://github.com/mitch030504/SMOO-Plus/releases/tag/sr-1.0.0-recomp.1 (CI build
+  of 380f69d + romfs, MIT). Fork repo: description set, Issues on. Discord presence off (no app id of the fork's).
+  Next main push / release: ask the owner. Upstream updates: merge origin/main by hand, bump the 4th number.
+- **SMOO-Plus SR-1.0.0 on Linux and Windows** (the line above).
   - Last session: [sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md](sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md)
     (owner /goal: "keep going until fully functional without bugs on windows and linux").
   - **State: no known bug on Linux or Windows (Proton) for the fork build.** Verified this session: players' builds from
@@ -23,6 +31,7 @@ Last updated: 2026-12-01 08:00 CET by claude (Claude Opus 5.5, Claude Code, aisw
     it is NOT git-ignored: never `git add -A` in the checkout while it is there (or delete it).
 
 ## Recent Completions
+- [2026-12-01 claude/opencode W-AC] f4c270f fork identity (SMOO 1.1.0.1), upstream 1.1.0 merged; releases v1.1.0.1 + sr-1.0.0-recomp.1 #deploy
 - [2026-12-01 claude/opencode W-AB] b8c94d0 make test-win-native runs on real Windows in CI (aliases, bsd reboot, fs delete, Wine detection); regional-coin sync verified #test
 - [2026-12-01 claude] Windows + Linux cross-play across a restart; live smoo.it with Windows + Linux clients; docs #test
 - [2026-12-01 claude/opencode W-Z] 6f70308 slim zig ships every header gen.py can emit (mod library: stdio.h) #bugfix
