@@ -6,8 +6,9 @@
 // (settings.ini, applies the next time the game starts).
 // Code mods: an exefs/ IPS / IPS32 / pchtxt patch applies to a copy of main the game code is built from
 // (runtime/code_patches.h). A mod's own code in exefs/subsdk4 runs only when it is known (runtime/codemod.h), the game
-// is the version it needs and Online multiplayer (SMOO-Plus) is on (settings.online): then it is a fourth module, as
-// rtld loads one (runtime/loader.c). Any other exefs/ can't apply - such mods are listed, greyed out.
+// is the version it needs, this OS can map its code and Online multiplayer (SMOO-Plus) is on (settings.online): then it
+// is a fourth module, as rtld loads one (runtime/loader.c). Any other exefs/ can't apply - such mods are listed, greyed
+// out.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -19,8 +20,9 @@ enum { MOD_CODE_NONE, MOD_CODE_ACTIVE, MOD_CODE_NEEDS_GAME, MOD_CODE_NEEDS_OS, M
        MOD_CODE_OTHER };
 // MOD_CODE_NEEDS_GAME: a known code mod, for game 1.0.0 - the only one any is made for; another game's files: the menu's
 // "needs game 1.0.0", and its code can't run (the game code stays the vanilla library's)
-// MOD_CODE_NEEDS_OS: a known code mod for these game files, whose code can't run on this OS (Windows: the official
-// builds' RW aliases aren't 64 KB-congruent; codemod_runs_on): as NEEDS_GAME, its code can't run
+// MOD_CODE_NEEDS_OS: a known code mod for these game files, whose code can't run on this OS (Windows and macOS: the
+// official builds' RW aliases aren't page-congruent; codemod_runs_on): as NEEDS_GAME, its code can't run (the menu and
+// the log say why, in this OS's words)
 // MOD_CODE_NEEDS_ONLINE: a known code mod for these game files, with Online multiplayer (SMOO-Plus) off (settings.online,
 // settings_online): a code mod is for online play, so off the app is the vanilla one - as NEEDS_GAME, its code can't run
 // (and its romfs/ files still apply, as with every code mod that can't run)
@@ -55,9 +57,12 @@ enum { MOD_REPLACED, MOD_ADDED, MOD_SKIPPED };
 extern "C" {
 #endif
 // code_state's rule apart from the files: ACTIVE when the game matches, the mod's code runs on this OS (codemod_runs_on)
-// and Online multiplayer (SMOO-Plus) is on, else NEEDS_GAME / NEEDS_OS / NEEDS_ONLINE. `windows`: the OS to ask about;
-// `online`: the setting (the test asks both).
-int mods_code_state(bool game_matches, const CodeMod *cm, bool windows, bool online);
+// and Online multiplayer (SMOO-Plus) is on, else NEEDS_GAME / NEEDS_OS / NEEDS_ONLINE. `os`: the OS to ask about
+// (CODEMOD_OS_*: runtime/codemod.h; the test asks all three); `online`: the setting (the test asks both).
+int mods_code_state(bool game_matches, const CodeMod *cm, int os, bool online);
+// This build's OS (CODEMOD_OS_*): what code_state asks about, and the words the log and the Mods tab use for it (Windows
+// and macOS: a code mod runs only with page-congruent aliases - the recomp fork's build).
+int mods_code_os(void);
 int mods_count(void);  // the mods in mods/, in priority order (their names, alphabetical)
 const ModInfo *mods_get(int i);
 void mods_set_on(int i, bool on);  // menu: saved in settings.ini, applies the next time the game starts

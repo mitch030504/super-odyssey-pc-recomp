@@ -177,7 +177,7 @@ Skip the start-up controller screen ||| Pular a tela inicial de controles
 Leaves out the wait on the Joy-Con instructions screen before the title screen. Applies at the next start. The game's own tips while playing ("You can also shake the controller", the Joy-Con videos) stay, as on the Switch. ||| Elimina a espera na tela de instruções dos Joy-Con antes da tela de título. Vale a partir da próxima inicialização. As dicas do próprio jogo durante a partida ("Você também pode balançar o controle", os vídeos dos Joy-Con) continuam, como no Switch.
 Menu ||| Menu
 No mods found ||| Nenhum mod encontrado
-Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. If two mods change the same file, the one higher in the list wins.\n\nCode mods (exefs: IPS / pchtxt patches, Super Mario Odyssey: Online) can't be used: the game code is recompiled from the original game on your PC. ||| Coloque cada mod na própria pasta aqui, com a pasta romfs dentro - como os mods para os emuladores de Switch vêm: mods/<Nome do mod>/romfs/...\n\nMods feitos para a versão 1.0.0 do jogo funcionam melhor. Se dois mods alteram o mesmo arquivo, vale o que estiver mais acima na lista.\n\nMods de código (exefs: patches IPS / pchtxt, Super Mario Odyssey: Online) não podem ser usados: o código do jogo é recompilado a partir do jogo original no seu PC.
+Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. If two mods change the same file, the one higher in the list wins.\n\nCode mods: IPS and pchtxt patches in a mod's exefs folder work (mods/<Mod name>/exefs/...) - switching one on or off rebuilds the patched parts of the game code at the next start. A code mod this version knows (a Super Mario Odyssey: Online release) runs as the game's fourth module, with Online multiplayer (SMOO-Plus) on; other subsdk mods can't be used. ||| Coloque cada mod na própria pasta aqui, com a pasta romfs dentro - como os mods para os emuladores de Switch vêm: mods/<Nome do mod>/romfs/...\n\nMods feitos para a versão 1.0.0 do jogo funcionam melhor. Se dois mods alteram o mesmo arquivo, vale o que estiver mais acima na lista.\n\nMods de código: patches IPS e pchtxt na pasta exefs de um mod funcionam (mods/<Nome do mod>/exefs/...) - ligar ou desligar um deles recompila, na próxima inicialização, as partes do código do jogo que os patches alteram. Um mod de código que esta versão conhece (uma versão do Super Mario Odyssey: Online) roda como o quarto módulo do jogo, com Multijogador online (SMOO-Plus) ligado; outros mods subsdk não podem ser usados.
 Folder ||| Pasta
 Open mods folder ||| Abrir pasta de mods
 This version ||| Esta versão
@@ -546,3 +546,13 @@ One switch for the network and for SMOO-Plus: on, the game can reach the interne
 Your name for other players on an online mod's server, as your Switch account's nickname. Up to 32 characters; empty: Link. Applies the next time the game starts. ||| Seu nome para os outros jogadores no servidor de um mod online, como o apelido da sua conta do Switch. Até 32 caracteres; vazio: Link. Vale a partir da próxima inicialização do jogo.
 \n\nNeeds Online multiplayer (SMOO-Plus) on. ||| \n\nPrecisa de Multijogador online (SMOO-Plus) ligado.
 Turn Online multiplayer (SMOO-Plus) on to load the list. ||| Ligue Multijogador online (SMOO-Plus) para carregar a lista.
+A code mod: %s. This build of it can't run on %s (its memory mapping needs Linux); the recomp fork's build of the same release can.\n\n ||| Mod de código: %s. Esta compilação dele não roda no %s (seu mapeamento de memória precisa do Linux); a compilação do fork de recompilação da mesma versão roda.\n\n
+Server ||| Servidor
+Ask in the game ||| Perguntar no jogo
+Refresh list ||| Atualizar lista
+Refreshing... ||| Atualizando...
+Player name ||| Nome do jogador
+Online ||| Online
+Online - restart the game to apply ||| Online - reinicie o jogo para aplicar
+Downloads the current list from smoo.it in the background, so the game doesn't pause. If it can't be reached, the last saved list stays in use. ||| Baixa a lista atual do smoo.it em segundo plano, para o jogo não pausar. Se não for possível alcançá-lo, a última lista salva continua em uso.
+Mods - restart the game to apply ||| Mods - reinicie o jogo para aplicar
