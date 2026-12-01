@@ -3671,6 +3671,34 @@ void menu_render(void *cmd, uint32_t target_w, uint32_t target_h) {
 
     if (kbd) keyboard_draw(io, scale);
     if (note && !open) notice_draw(io, scale);  // (the menu opened over it: the notice waits behind it)
+    // A start-time download of SMOO-Plus finished: the updater's corner note, once, for 12 s - it applies at the next
+    // start (Settings > Online has its status too). Drawn after the menu, so opening it shows the note; nothing here
+    // takes the game's input or changes its present path.
+    if (!setup) {
+        static bool smoo_due;
+        static double smoo_at = -1;
+        if (!smoo_due && smoo_install_take_ready_notice()) smoo_due = true;
+        if (smoo_due) {
+            if (smoo_at < 0) smoo_at = now;
+            if (now - smoo_at < 12) {
+                float margin = 16 * scale;
+                ImGui::SetNextWindowPos(ImVec2(margin, io.DisplaySize.y - margin - (open ? hint_bar_height(scale) : 0)),
+                                        ImGuiCond_Always, ImVec2(0, 1));
+                ImGui::SetNextWindowBgAlpha(0.85f);
+                ImGui::Begin("##smoo_note", NULL, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                                  ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+                ImGui::PushFont(g_menu_font);
+                ImGui::TextUnformatted(tr("SMOO-Plus is ready"));
+                ImGui::PushStyleColor(ImGuiCol_Text, kTextDimV);
+                ImGui::TextUnformatted(tr("It applies the next time the game starts"));
+                ImGui::PopStyleColor();
+                ImGui::PopFont();
+                ImGui::End();
+            } else {
+                smoo_due = false, smoo_at = -1;
+            }
+        }
+    }
     ImGui::Render();
     g_text_busy = open && ui_text_busy();
 #ifdef __APPLE__

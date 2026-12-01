@@ -3,7 +3,8 @@
 //
 // Why a download at all: the release can't ship with the app. Its romfs/ holds modified copies of the game's own layout
 // files (Nintendo's), and this project ships no game files - so the app fetches the release from its authors' release,
-// as the smoo.it server list is fetched, when the player turns the switch on. runtime/codemod.h pins which release
+// as the smoo.it server list is fetched, when the player turns the switch on (or at a start with it on and no whole copy
+// installed: smoo_install_boot). runtime/codemod.h pins which release
 // (URL, zip size, the zip's and its subsdk4's SHA-256): a zip that isn't that one, or code that isn't the release's, is
 // never unpacked, published or used.
 //
@@ -36,12 +37,15 @@
 #include "paths.h"     // rt_data_root, rt_resource
 #include "platform.h"  // plat_spawn / plat_proc_wait / plat_proc_kill / plat_remove_tree
 #include "rt.h"        // LOG
+#include "settings.h"  // settings_online (the start's rule)
 #include "utf8file.h"  // rt_fopen_utf8
 
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static SmooInstallStatus g_status;
 static bool g_busy;
 static bool g_auto_done;  // (a start or a removal this run: no download until Retry or the next run)
+static bool g_boot_download;  // (the start's own, not the Online page's: its end says SMOO-Plus is ready)
+static atomic_bool g_ready_notice;  // (a start download finished: the menu's corner note)
 static atomic_bool g_cancelled;
 static char g_root[1024];  // the data root this download's was asked for
 static char g_zip[1500];   // the zip to install from, instead of the download (smoo_install_local: a test's)
@@ -285,12 +289,13 @@ done:
     state(ok ? SMOO_INSTALL_READY : atomic_load(&g_cancelled) ? SMOO_INSTALL_CANCELLED : SMOO_INSTALL_FAILED,
           ok ? 1 : 0, ok || atomic_load(&g_cancelled) ? NULL : error);
     pthread_mutex_lock(&g_lock);
+    if (ok && g_boot_download) atomic_store(&g_ready_notice, true);  // (the menu's note: it applies at the next start)
     g_busy = false;
     pthread_mutex_unlock(&g_lock);
     return NULL;
 }
 
-static bool start(const char *root, const char *zip) {
+static bool start(const char *root, const char *zip, bool boot) {
     pthread_mutex_lock(&g_lock);
     if (g_busy) { pthread_mutex_unlock(&g_lock); return false; }
     if (!root || strlen(root) >= sizeof g_root || (zip && strlen(zip) >= sizeof g_zip)) {
@@ -302,6 +307,7 @@ static bool start(const char *root, const char *zip) {
     snprintf(g_root, sizeof g_root, "%s", root);
     snprintf(g_zip, sizeof g_zip, "%s", zip ? zip : "");
     atomic_store(&g_cancelled, false);
+    g_boot_download = boot;
     g_status = (SmooInstallStatus){.state = SMOO_INSTALL_DOWNLOAD};
     g_busy = true;
     pthread_mutex_unlock(&g_lock);
@@ -319,20 +325,39 @@ static bool start(const char *root, const char *zip) {
 
 bool smoo_install_retry(const char *data_root) {
     if (smoo_install_installed(data_root)) return false;  // (nothing to do: the copy is there)
-    return start(data_root, NULL);
+    return start(data_root, NULL, false);
 }
 bool smoo_install_local(const char *data_root, const char *zip) {
     if (!zip || !*zip) return false;
-    return start(data_root, zip);
+    return start(data_root, zip, false);
 }
 
-bool smoo_install_auto(const char *data_root) {
+bool smoo_install_wanted(bool online, bool installed, bool own_code_mod) {
+    return online && !installed && !own_code_mod;
+}
+
+// The automatic download (the start's and the Online page's): once a run and only when nothing is installed.
+static bool auto_start(const char *data_root, bool boot) {
     pthread_mutex_lock(&g_lock);
     bool go = !g_busy && !g_auto_done && !smoo_install_installed(data_root);
     if (go) g_auto_done = true;
     pthread_mutex_unlock(&g_lock);
-    return go && start(data_root, NULL);
+    return go && start(data_root, NULL, boot);
 }
+
+bool smoo_install_auto(const char *data_root) { return auto_start(data_root, false); }
+
+bool smoo_install_boot(void) {
+    atomic_store(&g_ready_notice, false);  // (a reboot uses the copy already: no stale note from the last boot)
+    if (!smoo_install_wanted(settings_online(), smoo_install_installed(rt_data_root()), mods_own_code_mod() != NULL))
+        return false;
+    if (!auto_start(rt_data_root(), true)) return false;
+    LOG("[online] Online multiplayer (SMOO-Plus) is on and no copy is installed: downloading SMOO-Plus in the background "
+        "(it applies at the next start; Settings > Online shows it)\n");
+    return true;
+}
+
+bool smoo_install_take_ready_notice(void) { return atomic_exchange(&g_ready_notice, false); }
 
 bool smoo_install_remove(const char *data_root) {
     char dir[1200];

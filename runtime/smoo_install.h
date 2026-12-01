@@ -20,9 +20,19 @@ void smoo_install_status(SmooInstallStatus *out);
 bool smoo_install_busy(void);
 // The downloaded copy is there (its exefs/subsdk4: the installer publishes only a whole, checked copy).
 bool smoo_install_installed(const char *data_root);
+// The start's rule, on its own (the test): Online multiplayer on, nothing installed, and no copy of the player's own in
+// mods/ that runs this start - the start downloads the app's copy. Any installed copy counts (one that can't run for
+// these game files would be downloaded again to no end).
+bool smoo_install_wanted(bool online, bool installed, bool own_code_mod);
+// runtime/main.c's boot, once, after the mods were scanned: smoo_install_wanted's answer for this run, downloaded in
+// the background (the Online page's download; logged, one line). true: it started one. The next start runs the copy.
+bool smoo_install_boot(void);
 // The menu's, every frame while Settings > Online is open and the switch is on: starts the download when nothing is
 // installed, once a run (a failure waits for Retry, not for the next frame). true: it started one.
 bool smoo_install_auto(const char *data_root);
+// true once: a download smoo_install_boot started has finished (the menu's "SMOO-Plus is ready" corner note, telling the
+// player it applies at the next start).
+bool smoo_install_take_ready_notice(void);
 // The player's Retry, or the switch just turned on: the same again (nothing when it is installed already).
 bool smoo_install_retry(const char *data_root);
 // The same from a zip already on this disk (tests, without network): the same pinned checks run on it.

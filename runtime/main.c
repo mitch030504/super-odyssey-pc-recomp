@@ -10,6 +10,7 @@
 #include "diagnostics.h"
 #include "paths.h"
 #include "settings.h"
+#include "smoo_install.h"
 #include "hle.h"
 #include "kernel.h"
 #include "rt.h"
@@ -202,6 +203,11 @@ static void boot(const char *root) {
 
     char why[512];
     codemod_scan();  // (which code mod runs this start: which library to load, and subsdk4)
+    // Settings > Online's SMOO-Plus: Online multiplayer on, no copy installed and no copy of the player's own in mods/
+    // that runs - this start fetches the app's copy in the background (runtime/smoo_install.c smoo_install_boot; the
+    // next start's scan finds it). After codemod_scan: it is what loaded the settings and scanned the mods, and the
+    // download must not delay the game. The configure and setup-only starts return before boot() (main, above).
+    smoo_install_boot();
     if (!gamelib_load(root, why, sizeof why)) FATAL("%s\n", why);
     // A code mod on, and the plain game code loaded (no library built with it): the game runs without the mod. Its
     // library (odyssey_game-<its hash>.<ext>, runtime/codemod.h) is a developer build - `make codemod` (README) - not

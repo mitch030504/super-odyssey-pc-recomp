@@ -11,7 +11,10 @@ off the port behaves exactly as without this feature - no network, and no SMOO-P
 2. Open **Settings > Online** and turn **Online multiplayer (SMOO-Plus)** on. Set a **Player name** there too.
 3. The app downloads SMOO-Plus from the mod's own GitHub release in the background (about 2.5 MB), checks it, and keeps
    it next to your game files (`online/SMOO-Plus-SR-recomp/`): there is no zip to unzip and nothing to put in `mods/`.
-   The row under the switch says when it is installed; if it can't be downloaded, it says why and has **Retry**.
+   The row under the switch says when it is installed; if it can't be downloaded, it says why and has **Retry**. With
+   the switch on, a start that finds no whole copy (after **Remove the downloaded SMOO-Plus**, or after a copy failed
+   its check) and no runnable copy of your own in `mods/` starts the download then too, without opening this page; the
+   next time the menu is opened, a corner note says SMOO-Plus is ready (its code applies at the next start).
 4. Restart the game. The next start builds the game code once more, with the mod's hooks in it (a few minutes, like the
    first setup).
 5. The mod asks for a server the first time. **Settings > Online > Server** lists the public servers from smoo.it; the
@@ -49,7 +52,8 @@ accept.
   release in `data/mods/smoo-plus/*.json`, made by `tools/mod_sites.py`), the generated code checks the live
   instruction, so the mod's trampolines run as on the console. With the mod the game code is a second library next to
   the vanilla one (`odyssey_game-<hash>`); switching the mod off loads the vanilla one again, without a rebuild.
-- **The download** (`runtime/smoo_install.c`, `runtime/mods.c`): Settings > Online's switch downloads the release
+- **The download** (`runtime/smoo_install.c`, `runtime/mods.c`): Settings > Online's switch - or a start with it on and
+  no whole copy installed (`smoo_install_boot`) - downloads the release
   (`runtime/download.h`, the updater's HTTPS transport), checks the zip's size and SHA-256, unpacks it with bsdtar
   (Windows' system tar) into a temporary folder, checks the unpacked `subsdk4`'s SHA-256 and its `romfs/`, and only then
   renames it into `online/SMOO-Plus-SR-recomp/` - so the game's scan only ever sees a whole, checked copy. The scan

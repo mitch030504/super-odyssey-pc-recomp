@@ -2,7 +2,9 @@
 // from a local file, checked with the pinned SHA-256s and unpacked into a temporary data root - the installed copy is
 // what the game's scan finds (runtime/mods.c), with the switch on and not with it off, and a copy in mods/ winning over
 // it. Also refused: a zip whose bytes are another one's, a truncated one, and an unpacked copy whose subsdk4 (or romfs/)
-// isn't the release's - with nothing half-installed left behind and the installed copy untouched.
+// isn't the release's - with nothing half-installed left behind and the installed copy untouched. And the start's own
+// decision (smoo_install_wanted): Online on with nothing installed and no copy in mods/ downloads; off, a copy in mods/
+// that runs, or a copy installed doesn't.
 //
 // The real runtime files run (smoo_install.c, mods.c, codemod.c, codemod_modules.c, code_patches.c, nxcrypto.c); the
 // app's parts they ask for (the data root, settings, the loader's readers, localization, the process calls the unpacking
@@ -384,6 +386,14 @@ int main(void) {
     mkdir_p(g_root);
     check(chdir(g_root) == 0, "chdir %s (the app's data root)", g_root);
     game_files();
+
+    // ---- 0. the start's own decision (runtime/smoo_install.c smoo_install_wanted, main.c's smoo_install_boot)
+    check(smoo_install_wanted(true, false, false),
+          "the start: Online multiplayer on, nothing installed, no copy in mods/ - it downloads");
+    check(!smoo_install_wanted(false, false, false), "Online multiplayer off - it doesn't");
+    check(!smoo_install_wanted(true, false, true), "a copy in mods/ that runs - it doesn't (that one wins)");
+    check(!smoo_install_wanted(true, true, false), "a copy installed - it doesn't");
+    check(!smoo_install_take_ready_notice(), "no download has finished yet: no ready note");
 
     char dir[600], sub[700], file[700];
     snprintf(dir, sizeof dir, "%s/online/%s", g_root, CODEMOD_SMOO_FOLDER);
