@@ -1,0 +1,382 @@
+# Probe for an intermittent clang failure seen once in build.yml's `windows` job (windows-2022, MSYS2 UCRT64).
+# There, the first compile of the "Native Windows runtime tests (make test-win-native)" step ran the clang driver in
+# C++ mode:
+#     clang: warning: treating 'c' input as 'c++' when in C++ mode, this behavior is deprecated [-Wdeprecated]
+#     error: invalid argument '-std=c11' not allowed with 'C++'
+# and the same job passed on a re-run of the same commit with the same caches (clang 23.1.6-2 both times).
+#
+# This workflow only tries to reproduce and instrument that: it builds no package, publishes nothing, and does not
+# change build.yml. Neither job fails on the failure being hunted, so all 12 + 1 jobs finish, write their summary to
+# $GITHUB_STEP_SUMMARY and upload their logs.
+#
+#   probe      12 parallel windows-2022 jobs, set up like build.yml's windows job up to the test step. Each prints
+#              the diagnostics once, then runs 30 iterations of (a) the Makefile's own first compile and (b) a bare
+#              clang compile of the same file, recording pass/fail per iteration and dumping the diagnostics again
+#              on any failure. Its summary line reads "N/30 iterations failed in job K".
+#   real-path  the same setup, then build.yml's real `make test-win-native` five times, recording pass/fail - the
+#              real path, in case the loop above differs from it.
+#
+# Manual only: workflow_dispatch. This is a diagnostic run, not part of the build.
+name: win-clang-probe
+
+on:
+  # (a new workflow can't be dispatched before it is on the default branch: this diagnostic runs on a push to its own ci/ branch)
+  push:
+    branches: ['ci/win-clang-fix-probe']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: clang probe ${{ matrix.job }}/20
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      # All 12 must finish: the result is a rate across jobs, not a first-failure signal.
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      # ---- build.yml's `windows` job, step for step, up to the test step (the comments there explain each) ----
+      - name: LF line endings (the build's bash tools need them)
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      # python.org's own CPython (build.yml's setup-python). Kept because build.yml has it before the test step: the
+      # Makefile asks `python3 tools/hle_funcs.py --hash runtime` while it is parsed, and that must resolve the same
+      # way here as there.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: >-
+            make diffutils unzip
+            mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-vulkan-devel mingw-w64-ucrt-x86_64-vulkan-memory-allocator
+            mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-curl
+      # build.yml uses actions/cache@v4 here, which also saves at job end. Same path and key, restore only: a probe
+      # must never write a cache entry, and it runs none of the steps that would fill build/deps-win anyway.
+      - name: Restore the LGPL FFmpeg build cache (restore only)
+        uses: actions/cache/restore@v4
+        with:
+          path: build/deps-win
+          key: deps-win-${{ hashFiles('tools/build_deps_windows.sh') }}
+      # Deliberately skipped, because `make test-win-native` needs none of them: its four programs are compiled by
+      # clang alone against runtime/*.c (Makefile: WIN_CC is `$(CC) $(OSFLAGS)`, WIN_TEST_LIBS only
+      # -lws2_32 -lpthread on Windows), no FFmpeg, no generated game code, no zig, no upscalers. Leaving out
+      # `make deps-windows`, `make gen-helper`, tools/fetch_zig.sh and tools/fetch_upscalers.sh removes ~5 minutes,
+      # a 309 MB download and ~1.4 GB of disk writes per job before the first clang invocation - with 12 jobs, that
+      # is also 12x less noise on the runner while the compile happens.
+      #
+      # The event: `make test-win-native` first compiles build/win_alias_test.exe with
+      #     clang ... -O1 -g -std=c11 -Iruntime -Iruntime/nvn -o build/win_alias_test.exe \
+      #         tests/win_alias_test.c runtime/platform/windows_mem.c
+      # and clang once ran its C++ driver for it. The driver mode is decided by the program name it was started as,
+      # the config file it loads and a few environment variables - so every diagnostic below separates those, and the
+      # loop gives the event 30 more chances per job.
+      - name: Diagnostics and 30 compile iterations
+        run: |
+          # The msys2 shell runs bash with errexit (build.yml relies on it). This step must not stop at the first
+          # failing compile - it is measuring how often the failure happens - so each command's status is captured
+          # instead of raised.
+          set +e
+
+          JOB="${{ matrix.job }}"
+          LOGDIR="build/clang-probe-logs"
+          mkdir -p "$LOGDIR"
+          LOG="$LOGDIR/job-$JOB.log"
+          RESULTS="$LOGDIR/job-$JOB-results.tsv"
+          : > "$LOG"
+          printf 'iteration\tphase\trc\tcxx_mode\tseconds\n' > "$RESULTS"
+
+          # $GITHUB_STEP_SUMMARY is a Windows path (D:\a\_temp\...), which bash would take literally: cygpath turns
+          # it into the /d/a/_temp/... path the redirection needs. Empty/absent (a local run) writes no summary.
+          SUMMARY=""
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            SUMMARY="$(cygpath -u "$GITHUB_STEP_SUMMARY" 2>/dev/null)"
+            [ -n "$SUMMARY" ] || SUMMARY="$GITHUB_STEP_SUMMARY"
+          fi
+          summary() { if [ -n "$SUMMARY" ]; then printf '%s\n' "$*" >> "$SUMMARY"; fi; return 0; }
+          echo "summary file: ${SUMMARY:-<none: GITHUB_STEP_SUMMARY not set>}" | tee -a "$LOG"
+
+          # The failure's own marks in clang's output (the exact lines quoted at the top of this file). A run that
+          # prints either one ran the C++ driver, whether or not it then also failed.
+          cxx_mode() {  # $1 = a log file
+            grep -qE -e "not allowed with 'C\+\+'" -e "treating 'c' input as 'c\+\+'" "$1" && echo yes || echo no
+          }
+
+          # Everything that can make `clang` a different driver than it looks like. Printed at the start, and again
+          # after any failed iteration (a file can be replaced while the job runs: pacman, a cache restore, AV).
+          diag() {
+            local tag="${1:-initial}"
+            local cfg f
+            {
+              echo
+              echo "===== diagnostics ($tag), $(date -u '+%Y-%m-%dT%H:%M:%SZ') ====="
+              echo '--- type -a clang clang++ gcc cc   (which executables the PATH finds, all of them)'
+              type -a clang clang++ gcc cc 2>&1
+              echo '--- cygpath -w "$(command -v clang)"   (the file bash found, as a Windows path)'
+              cygpath -w "$(command -v clang)" 2>&1
+              echo '--- ls -li /ucrt64/bin/clang*.exe   (one inode + link count 2 = clang.exe and clang++.exe are one file)'
+              ls -li /ucrt64/bin/clang*.exe 2>&1
+              echo '--- default config files: /ucrt64/bin/*.cfg /ucrt64/etc/clang*'
+              # (the brief's `ls -la ... 2>/dev/null`, plus a match check so "no files" is said outright, and the
+              # contents of a file if there is one: --driver-mode=g++ in a config file would do exactly this)
+              shopt -s nullglob
+              cfg=(/ucrt64/bin/*.cfg /ucrt64/etc/clang*)
+              shopt -u nullglob
+              if [ ${#cfg[@]} -eq 0 ]; then
+                echo '(no clang.cfg / <triple>-clang.cfg in those places)'
+              else
+                ls -la "${cfg[@]}" 2>/dev/null
+                for f in "${cfg[@]}"; do
+                  if [ -f "$f" ]; then echo "--- $f"; cat "$f"; fi
+                done
+              fi
+              echo '--- clang -v -E -x c /dev/null   (driver, target, and any "Configuration file:" line)'
+              clang -v -E -x c /dev/null 2>&1 | head -20
+              echo '--- env | sort   (GITHUB_TOKEN and the runtime tokens are left out; the job has no other secrets)'
+              env | sort | grep -Ev '^(GITHUB_TOKEN|ACTIONS_RUNTIME_TOKEN|ACTIONS_ID_TOKEN_REQUEST_TOKEN)='
+              echo '--- MAKEFLAGS / CC'
+              echo "MAKEFLAGS=[${MAKEFLAGS:-}]  CC=[${CC:-}]"
+            } 2>&1 | tee -a "$LOG"
+          }
+
+          # The brief's bare command, verbatim. It cannot compile here - tests/win_alias_test.c includes
+          # runtime/platform.h and this spelling has no -Iruntime - so it is run once for the driver mode it reports
+          # (the warning/error pair appears just the same) and its expected platform.h error is noted, not counted.
+          echo "===== bare clang, the brief's spelling and no -I (expected to stop at platform.h) =====" | tee -a "$LOG"
+          clang -std=c11 -c tests/win_alias_test.c -o /tmp/x.o >> "$LOG" 2>&1
+          echo "rc=$? (a 'platform.h not found' error here is expected and is not a failure of the probe)" | tee -a "$LOG"
+
+          diag initial
+
+          FAILED=0       # iterations with a failed probe
+          CXXMODE=0      # iterations where clang said it was in C++ driver mode
+          FAIL_LIST=""   # their numbers, for the summary
+          i=1
+          while [ "$i" -le 30 ]; do
+            n=$(printf '%02d' "$i")
+            make_log="$LOGDIR/job-$JOB-iter-$n-make.log"
+            bare_log="$LOGDIR/job-$JOB-iter-$n-bare.log"
+
+            # (1) build.yml's own first compile: the Makefile's rule, exactly as `make test-win-native` runs it, so
+            # make is the parent, the PATH is the step's, and argv[0] is whatever make hands clang.
+            rm -f build/win_alias_test.exe
+            t0=$(date +%s)
+            make build/win_alias_test.exe >"$make_log" 2>&1
+            make_rc=$?
+            dur=$(( $(date +%s) - t0 ))
+
+            # (2) the same file through the bare driver, with no make in between. The brief's command plus the two
+            # include paths the compile needs, so that a pass means "the driver compiled it in C mode" and not "a
+            # header was missing": one translation unit, nothing of the build's state involved.
+            clang -std=c11 -Iruntime -Iruntime/nvn -c tests/win_alias_test.c -o /tmp/x.o >"$bare_log" 2>&1
+            bare_rc=$?
+
+            make_cxx=$(cxx_mode "$make_log")
+            bare_cxx=$(cxx_mode "$bare_log")
+            printf '%d\tmake\t%d\t%s\t%d\n' "$i" "$make_rc" "$make_cxx" "$dur" >> "$RESULTS"
+            printf '%d\tbare\t%d\t%s\t-\n' "$i" "$bare_rc" "$bare_cxx" >> "$RESULTS"
+
+            if [ "$make_rc" -eq 0 ] && [ "$bare_rc" -eq 0 ] && [ "$make_cxx" = no ] && [ "$bare_cxx" = no ]; then
+              echo "iteration $n: ok (make ${dur}s, bare ok)"
+            else
+              FAILED=$((FAILED + 1))
+              FAIL_LIST="$FAIL_LIST $i"
+              if [ "$make_cxx" = yes ] || [ "$bare_cxx" = yes ]; then
+                CXXMODE=$((CXXMODE + 1))
+              fi
+              echo "iteration $n: FAILED - make rc=$make_rc (c++ mode: $make_cxx), bare rc=$bare_rc (c++ mode: $bare_cxx)"
+              # The dump the brief asks for on a failure: the driver's own plan for the command, in the brief's
+              # spelling and with the include paths, then the whole diagnostics block again.
+              {
+                echo
+                echo "===== iteration $n: clang -### -std=c11 -c tests/win_alias_test.c ====="
+                clang -### -std=c11 -c tests/win_alias_test.c 2>&1
+                echo
+                echo "===== iteration $n: clang -### -std=c11 -Iruntime -Iruntime/nvn -c tests/win_alias_test.c ====="
+                clang -### -std=c11 -Iruntime -Iruntime/nvn -c tests/win_alias_test.c 2>&1
+              } >> "$LOG" 2>&1
+              diag "iteration $n failed"
+            fi
+
+            i=$((i + 1))
+          done
+
+          # The summary: the orchestrator reads "N/30 failed in job K" per job without opening an artifact, and the
+          # per-iteration table is in the artifact as well.
+          CLANG_PATH="$(command -v clang)"
+          CLANG_VER="$(clang --version 2>/dev/null | head -1)"
+          echo "job $JOB: $FAILED/30 iterations failed in job $JOB ($CXXMODE in C++ driver mode)"
+          echo "clang = $CLANG_PATH ($CLANG_VER)"
+          summary "### clang C/C++-mode probe - job $JOB/12"
+          summary ""
+          summary "- clang: \`$CLANG_PATH\` - $CLANG_VER"
+          summary "- **$FAILED/30 iterations failed in job $JOB** ($CXXMODE showed clang in C++ driver mode)"
+          if [ "$FAILED" -gt 0 ]; then
+            summary "- failing iterations:$FAIL_LIST"
+          else
+            summary "- no failure in this job"
+          fi
+          summary "- logs: artifact \`win-clang-probe-$JOB\` (\`job-$JOB.log\`, \`job-$JOB-results.tsv\`, one log per probe)"
+          summary ""
+          summary '```'
+          while IFS= read -r line; do summary "$line"; done < "$RESULTS"
+          summary '```'
+
+          # Success whatever the loop found: the failure is the data, not a step error. Red would stop a reader from
+          # comparing the 12 jobs.
+          exit 0
+      - name: Upload the probe logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-clang-probe-${{ matrix.job }}
+          path: build/clang-probe-logs
+          # warn, not error: if the setup itself failed there is nothing to upload, and that failure is already in
+          # the job log. When the probe ran, the directory always exists.
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The real path: build.yml's own step, exactly (`make test-win-native`), five times on one runner. The probe above
+  # compiles one target at a time; this runs the command that failed, with all four programs and the runs after them.
+  real-path:
+    name: make test-win-native x5
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - name: LF line endings (the build's bash tools need them)
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          update: true
+          install: >-
+            make diffutils unzip
+            mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-vulkan-devel mingw-w64-ucrt-x86_64-vulkan-memory-allocator
+            mingw-w64-ucrt-x86_64-shaderc mingw-w64-ucrt-x86_64-spirv-tools mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-curl
+      - name: Restore the LGPL FFmpeg build cache (restore only)
+        uses: actions/cache/restore@v4
+        with:
+          path: build/deps-win
+          key: deps-win-${{ hashFiles('tools/build_deps_windows.sh') }}
+      - name: make test-win-native, five times
+        run: |
+          # Same rules as the probe: never stop at the first failure, always succeed, report in the summary.
+          set +e
+
+          LOGDIR="build/clang-probe-logs"
+          mkdir -p "$LOGDIR"
+          LOG="$LOGDIR/real-path.log"
+          RESULTS="$LOGDIR/real-path-results.tsv"
+          : > "$LOG"
+          printf 'run\trc\tcxx_mode\tseconds\n' > "$RESULTS"
+
+          SUMMARY=""
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            SUMMARY="$(cygpath -u "$GITHUB_STEP_SUMMARY" 2>/dev/null)"
+            [ -n "$SUMMARY" ] || SUMMARY="$GITHUB_STEP_SUMMARY"
+          fi
+          summary() { if [ -n "$SUMMARY" ]; then printf '%s\n' "$*" >> "$SUMMARY"; fi; return 0; }
+
+          cxx_mode() {
+            grep -qE -e "not allowed with 'C\+\+'" -e "treating 'c' input as 'c\+\+'" "$1" && echo yes || echo no
+          }
+
+          # Which clang this job's make will run, once (the probe job has the full block; this is the short form).
+          {
+            echo "===== clang resolution, $(date -u '+%Y-%m-%dT%H:%M:%SZ') ====="
+            type -a clang clang++
+            cygpath -w "$(command -v clang)"
+            ls -li /ucrt64/bin/clang*.exe
+            clang -v -E -x c /dev/null 2>&1 | head -20
+          } 2>&1 | tee -a "$LOG"
+
+          FAILED=0
+          FAIL_LIST=""
+          i=1
+          while [ "$i" -le 5 ]; do
+            # A fresh runner (build.yml's situation) has no build/win_*.exe. From the second run on, delete the four
+            # programs first, so each repetition is that same first-compile state instead of `make` deciding
+            # everything is up to date and only re-running them.
+            if [ "$i" -gt 1 ]; then
+              rm -f build/win_alias_test.exe build/win_bsd_reboot_test.exe build/win_fs_test.exe build/win_wine_test.exe
+            fi
+            run_log="$LOGDIR/real-path-run-$i.log"
+            t0=$(date +%s)
+            make test-win-native >"$run_log" 2>&1
+            rc=$?
+            dur=$(( $(date +%s) - t0 ))
+            cxx=$(cxx_mode "$run_log")
+            printf '%d\t%d\t%s\t%d\n' "$i" "$rc" "$cxx" "$dur" >> "$RESULTS"
+            if [ "$rc" -eq 0 ] && [ "$cxx" = no ]; then
+              echo "run $i: ok (${dur}s)"
+            else
+              FAILED=$((FAILED + 1))
+              FAIL_LIST="$FAIL_LIST $i"
+              echo "run $i: FAILED (rc=$rc, c++ mode: $cxx)"
+              {
+                echo
+                echo "===== run $i: make test-win-native failed, rc=$rc ====="
+                echo "--- clang -### -std=c11 -c tests/win_alias_test.c"
+                clang -### -std=c11 -c tests/win_alias_test.c 2>&1
+                echo "--- type -a clang clang++"
+                type -a clang clang++ 2>&1
+                echo "--- ls -li /ucrt64/bin/clang*.exe"
+                ls -li /ucrt64/bin/clang*.exe 2>&1
+                echo "--- clang -v -E -x c /dev/null"
+                clang -v -E -x c /dev/null 2>&1 | head -20
+              } >> "$LOG" 2>&1
+            fi
+            i=$((i + 1))
+          done
+
+          CLANG_PATH="$(command -v clang)"
+          CLANG_VER="$(clang --version 2>/dev/null | head -1)"
+          echo "real path: $FAILED/5 runs of make test-win-native failed, clang = $CLANG_PATH ($CLANG_VER)"
+          summary "### make test-win-native - the real path, 5 runs"
+          summary ""
+          summary "- clang: \`$CLANG_PATH\` - $CLANG_VER"
+          summary "- **$FAILED/5 runs failed**"
+          if [ "$FAILED" -gt 0 ]; then
+            summary "- failing runs:$FAIL_LIST"
+          else
+            summary "- no failure in this job"
+          fi
+          summary "- logs: artifact \`win-clang-probe-real-path\` (\`real-path.log\`, \`real-path-run-<n>.log\`)"
+          summary ""
+          summary '```'
+          while IFS= read -r line; do summary "$line"; done < "$RESULTS"
+          summary '```'
+
+          exit 0
+      - name: Upload the logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-clang-probe-real-path
+          path: build/clang-probe-logs
+          if-no-files-found: warn
+          retention-days: 14
