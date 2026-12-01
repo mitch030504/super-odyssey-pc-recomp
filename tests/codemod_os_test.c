@@ -2,8 +2,9 @@
 // (runtime/platform/linux.c: a write through the alias is the code at the original, and back), the module list's nodes
 // (runtime/rtld.c: LibHakkun's nn::ro::detail::RoModule at its own offsets, filled from a real NSO's dynamic section - its
 // GNU hash fields for a module with DT_GNU_HASH, its ELF ones for one without - on the list rtld keeps, with no alias:
-// LibHakkun maps those itself), GetInfo 65001 and svc 0x74/0x75 (runtime/kernel.c, with real modules in memory), and the
-// trampoline resolver (runtime/dispatch.c: the backups LibHakkun writes in its own text, and the words that aren't one).
+// LibHakkun maps those itself), GetInfo 65001 and svc 0x74/0x75 (runtime/kernel.c, with real modules in memory), the
+// trampoline resolver (runtime/dispatch.c: the backups LibHakkun writes in its own text, and the words that aren't one),
+// and the override table (a reboot's re-registration replaces its entry, it doesn't append one).
 //
 // Every check is an assertion. The NSOs are read-only: the release's subsdk4 (CODEMOD_RELEASE=<the SMOO-Plus/ folder of the
 // Emulator zip>, .refs/smoo/x/SMOO-Plus), and exefs/{main,sdk} of a game 1.0.0 (CODEGAME=<its extracted/ folder>, or the
@@ -562,6 +563,45 @@ static void the_trampolines(void) {
     check(fn == 0 && !why, "a word outside the mod's text: not the resolver's");
 }
 
+// ---- overriding a guest function (runtime/dispatch.c: hle_override, dispatch_slow's first match)
+// "Restart game" keeps the table (its callers register once per process), and a reboot registers the same hooks again:
+// a re-registration replaces the entry, so the table doesn't grow, and the lookup runs the latest function.
+static int g_override_called;
+static void override_a(Cpu *c) { (void)c; g_override_called = 1; }
+static void override_b(Cpu *c) { (void)c; g_override_called = 2; }
+
+static void the_overrides(void) {
+    section("hle_override: a re-registration (a reboot) replaces the entry (runtime/dispatch.c)");
+    static const uint64_t addr = 0x7000dead00ull, other = 0x7000dead08ull;
+    Cpu c;
+    memset(&c, 0, sizeof c);
+    c.pc = addr;
+    g_override_called = 0;
+    hle_override(addr, override_a, "override a");
+    rt_dispatch(&c);
+    check(g_override_called == 1, "the first registration: the lookup runs it");
+    // More registrations of that address than the table holds (MAX_OVERRIDE, 1024): appending would FATAL, and the
+    // lookup would run the first function. Each one replaces the entry: the latest is what runs.
+    for (int i = 0; i < 2000; i++) hle_override(addr, override_b, "re-registered");
+    g_override_called = 0;
+    rt_dispatch(&c);
+    check(g_override_called == 2, "2000 more registrations of %#llx: no FATAL, and the latest function runs",
+          (unsigned long long)addr);
+    hle_override(addr, override_a, "the latest");
+    g_override_called = 0;
+    rt_dispatch(&c);
+    check(g_override_called == 1, "  ... and one more: that one (%d)", g_override_called);
+    c.pc = other;
+    hle_override(other, override_b, "another address");
+    g_override_called = 0;
+    rt_dispatch(&c);
+    check(g_override_called == 2, "another address keeps an entry of its own");
+    c.pc = addr;
+    g_override_called = 0;
+    rt_dispatch(&c);
+    check(g_override_called == 1, "  ... and the first address's is still the latest registered for it");
+}
+
 // ---- GetInfo 65001 and svc 0x74/0x75, the kernel's own code (runtime/kernel.c)
 void rt_svc(Cpu *c, uint32_t imm, uint64_t pc);
 
@@ -868,6 +908,7 @@ int main(void) {
     the_elf_node();
     the_list();
     the_trampolines();
+    the_overrides();
     the_kernel();
     the_second_boot();
     the_reboot_window();  // (last: it wipes the window, and the modules' images with it)

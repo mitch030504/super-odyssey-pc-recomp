@@ -59,6 +59,14 @@ uint64_t hle_register(const char *name, HostFn fn) {
 }
 
 void hle_override(uint64_t addr, HostFn fn, const char *name) {
+    // A reboot registers the same hooks again: replace the entry, don't append one (the table outlives a reboot because
+    // its callers register once per process - "Restart game" would lose their hooks if it were reset).
+    for (int i = 0; i < override_count; i++)
+        if (overrides[i].addr == addr) {
+            overrides[i].fn = fn;
+            overrides[i].name = name;
+            return;
+        }
     if (override_count == MAX_OVERRIDE) FATAL("too many overrides\n");
     overrides[override_count].addr = addr;
     overrides[override_count].fn = fn;
