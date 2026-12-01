@@ -446,25 +446,74 @@ $(SETTINGS_NAME_TEST): tests/settings_player_name_test.c runtime/settings.c runt
 test-settings-player-name: $(SETTINGS_NAME_TEST)
 	$(SETTINGS_NAME_TEST)
 
-# The Windows guest window (runtime/platform/windows_mem.c: placeholders, a section's pages mapped at a module's address
-# and again as a code mod's RW alias). Linux host only: mingw-w64 compiles it, Wine runs it (WINE=... for Proton-GE's).
-WIN_CC ?= x86_64-w64-mingw32-gcc
-WINE   ?= wine
-# (a throwaway Wine prefix for the test)
+# The Windows runtime's own tests: plain console programs over the real runtime files (no game, no SDL), each printing
+# ok/FAIL and exiting non-zero on a FAIL. `make test-win-native` builds and runs all four: on a Windows host with the
+# build's own compiler (the CI's windows-2022 runner: MSYS2 UCRT64 clang), on a Linux host with clang's MinGW target
+# under Wine (WINE=... for Proton-GE's, WIN_PREFIX=<a throwaway prefix>).
+#   1. tests/win_alias_test.c       the guest window: placeholders, a section at a module's address and again as a code
+#                                   mod's RW alias, the reboot's reset (runtime/platform/windows_mem.c)
+#   2. tests/win_bsd_reboot_test.c  bsd:u / bsd:s: a blocking Recv and a blocking Accept return when a reboot's stop
+#                                   runs (bsd_reboot_stop), as tests/bsd_test.c's reboot section does on Linux
+#   3. tests/win_fs_test.c          fsp-srv: a file / folder opened through it can be deleted once the guest closes it,
+#                                   and after a reboot (tests/fs_hostfs_test.c's Windows counterpart)
+#   4. tests/win_wine_test.c        Wine detection is off on real Windows (runtime/gamebuild.c's zig_clang); under Wine
+#                                   the check is skipped, with a note
+WINE       ?= wine
 WIN_PREFIX ?= $(CURDIR)/build/wineprefix
+ifeq ($(PLATFORM),windows)
+WIN_CC        ?= $(CC) $(OSFLAGS)
+WIN_TEST_RUN  :=
+WIN_TEST_LIBS := -lws2_32 -lpthread
+else
+# clang's MinGW target: runtime/cpu.h uses clang's builtins (__builtin_bitreverse64, simd_fp.h's vector vocabulary),
+# which mingw-w64's GCC has not. libwinpthread linked in, so Wine needs no libwinpthread-1.dll beside the program.
+WIN_CC        ?= clang --target=x86_64-w64-mingw32 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S \
+	-DWIN32_LEAN_AND_MEAN -DNOMINMAX
+WIN_TEST_RUN  := WINEPREFIX="$(WIN_PREFIX)" WINEDEBUG=-all "$(WINE)"
+WIN_TEST_LIBS := -lws2_32 -Wl,-Bstatic -lwinpthread -Wl,-Bdynamic
+endif
+
 WIN_ALIAS_TEST := build/win_alias_test.exe
 $(WIN_ALIAS_TEST): tests/win_alias_test.c runtime/platform/windows_mem.c runtime/platform.h
 	@mkdir -p $(dir $@)
-	$(WIN_CC) -O1 -g -std=c11 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S -DWIN32_LEAN_AND_MEAN \
-		-DNOMINMAX -Iruntime -Iruntime/nvn -o $@ tests/win_alias_test.c runtime/platform/windows_mem.c
+	$(WIN_CC) -O1 -g -std=c11 -Iruntime -Iruntime/nvn -o $@ tests/win_alias_test.c runtime/platform/windows_mem.c
+
+WIN_BSD_TEST := build/win_bsd_reboot_test.exe
+$(WIN_BSD_TEST): tests/win_bsd_reboot_test.c tests/bsd_test_stubs.c runtime/services/bsd.c runtime/services/sfdnsres.c \
+		runtime/kernel.c runtime/hle.h runtime/ipc.h runtime/kernel.h runtime/cpu.h runtime/rt.h runtime/platform.h \
+		runtime/settings.h runtime/services/sfdnsres.h
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Itests -Iruntime -Iruntime/nvn \
+		-o $@ tests/win_bsd_reboot_test.c tests/bsd_test_stubs.c runtime/services/bsd.c runtime/services/sfdnsres.c \
+		runtime/kernel.c $(WIN_TEST_LIBS)
+
+WIN_FS_TEST := build/win_fs_test.exe
+$(WIN_FS_TEST): tests/win_fs_test.c runtime/services/fs.c runtime/ipc.c runtime/ipc.h runtime/kernel.h runtime/hle.h \
+		runtime/rt.h runtime/cpu.h runtime/platform.h runtime/mods.h runtime/codemod.h
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn \
+		-o $@ tests/win_fs_test.c runtime/services/fs.c runtime/ipc.c $(WIN_TEST_LIBS)
+
+WIN_WINE_TEST := build/win_wine_test.exe
+$(WIN_WINE_TEST): tests/win_wine_test.c
+	@mkdir -p $(dir $@)
+	$(WIN_CC) -O2 -g -Wall -o $@ tests/win_wine_test.c
+
+ifeq ($(PLATFORM),macos)
+.PHONY: test-win-native test-win-alias
+test-win-native test-win-alias:
+	@echo "test-win-native: a Windows host, or a Linux host with clang's MinGW target and Wine"; exit 2
+else
+.PHONY: test-win-native
+test-win-native: $(WIN_ALIAS_TEST) $(WIN_BSD_TEST) $(WIN_FS_TEST) $(WIN_WINE_TEST)
+	$(WIN_TEST_RUN) $(WIN_ALIAS_TEST)
+	$(WIN_TEST_RUN) $(WIN_BSD_TEST)
+	$(WIN_TEST_RUN) $(WIN_FS_TEST)
+	$(WIN_TEST_RUN) $(WIN_WINE_TEST)
 
 .PHONY: test-win-alias
-ifeq ($(PLATFORM),linux)
 test-win-alias: $(WIN_ALIAS_TEST)
-	WINEPREFIX="$(WIN_PREFIX)" WINEDEBUG=-all "$(WINE)" $(WIN_ALIAS_TEST)
-else
-test-win-alias:
-	@echo "test-win-alias: a Linux host (mingw-w64 and Wine)"; exit 2
+	$(WIN_TEST_RUN) $(WIN_ALIAS_TEST)
 endif
 
 # Code mods' live sites (runtime/codemod_sites.c; docs/SMOO-PLUS-PORT.md, section 4): tests/codemod_sites_test.c - the

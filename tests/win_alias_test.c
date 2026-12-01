@@ -2,13 +2,14 @@
 // (runtime/platform/windows_mem.c: platform.h's plat_reserve_guest, plat_commit, plat_share, plat_alias, plat_unalias,
 // the exception handler's first-touch commit). Standalone: no game, no SDL, the real memory code.
 //
-// Build and run on a Linux host (mingw-w64 and Proton-GE's Wine; a throwaway prefix):
-//   x86_64-w64-mingw32-gcc -O1 -g -std=c11 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S
-//       -DWIN32_LEAN_AND_MEAN -DNOMINMAX -Iruntime -Iruntime/nvn
+// Build and run on a Windows host natively (the CI's windows-2022 runner: MSYS2 UCRT64 clang), or cross-built by clang's
+// MinGW target and run under Wine on a Linux host:
+//   clang --target=x86_64-w64-mingw32 -D_FILE_OFFSET_BITS=64 -D_POSIX_THREAD_SAFE_FUNCTIONS -D_CRT_RAND_S
+//       -DWIN32_LEAN_AND_MEAN -DNOMINMAX -O1 -g -std=c11 -Iruntime -Iruntime/nvn
 //       -o build/win_alias_test.exe tests/win_alias_test.c runtime/platform/windows_mem.c
-//   WINEPREFIX=/tmp/claude-1000/wm-wineprefix WINEDEBUG=-all
-//       "/home/mitchell/.local/share/Steam/compatibilitytools.d/Proton-GE Latest/files/bin/wine" build/win_alias_test.exe
-// (`make test-win-alias` does both, on a Linux host with x86_64-w64-mingw32-gcc.)
+//   WINEPREFIX=/tmp/wab-wineprefix WINEDEBUG=-all "<wine>" build/win_alias_test.exe
+// (`make test-win-native` builds and runs this and the Windows runtime's other tests; `make test-win-alias` just this
+// one. WINE=... for Proton-GE's, WIN_PREFIX=<a throwaway prefix>.)
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>

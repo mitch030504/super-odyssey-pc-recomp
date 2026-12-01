@@ -33,6 +33,16 @@ void guest_call(Cpu *c, uint64_t addr) { (void)c, (void)addr; }
 int ipc_handle_request(Cpu *c, uint32_t handle) { (void)c, (void)handle; return 0; }
 uint32_t ipc_connect_named_port(const char *name) { (void)name; return 0; }
 
+#ifdef _WIN32
+// (kernel.c's Windows thread creation and join, runtime/platform/windows.c's: no guest thread is started here, so
+// neither is reached - kernel_stop_threads joins nothing - but the link needs them on a Windows build)
+void *plat_thread_start_reserved(void *(*fn)(void *), void *arg, uint64_t stack) {
+    (void)fn, (void)arg, (void)stack;
+    return NULL;
+}
+void plat_thread_join(void *h) { (void)h; }
+#endif
+
 // (kernel.c's other links: the frame count, sampling, the VSync event, the renderer's heap and exit, and a code mod's
 // side of svc 0x73-0x75 and the memory map - nothing of it loads here)
 volatile int g_fnprof;
