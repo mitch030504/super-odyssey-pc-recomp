@@ -36,7 +36,11 @@ accept.
   the vanilla one (`odyssey_game-<hash>`); switching the mod off loads the vanilla one again, without a rebuild.
 - **The OS edges LibHakkun needs** (`runtime/rtld.c`, `runtime/codemod.c`): the module list rtld keeps, the svc calls it
   uses to map its RW aliases (Linux: shared pages; Windows: placeholders and section views; macOS: Mach VM remaps of the
-  same pages), the SDK functions it calls by name (nifm, swkbd, NVN's bootstrap get the runtime's own bodies).
+  same pages), the SDK functions it calls by name (nifm, swkbd, NVN's bootstrap get the runtime's own bodies). The game's
+  own rtld image loads into a 16 MB slot below main's: on Linux and Windows at 0x6FFF000000, but macOS keeps the range
+  below main's for itself (0xFC0000000-0x7000000000, which a fixed allocation there can't have), so on macOS the slot is
+  reserved at the highest free 16 MB below 0xF00000000 - and when there is none, the mod doesn't run that boot (the
+  reason is in the log) and the game starts without it.
 - **The network** (`runtime/services/bsd.c`, `sfdnsres.c`): the Switch's socket and DNS services on the host's sockets,
   only while the setting is on (`nn::nifm` reports no network otherwise, as a Switch without a connection).
 - **"Restart game"** closes the sockets, stops the mod with the game and loads it again.
