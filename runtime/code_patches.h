@@ -1,7 +1,11 @@
 // Code mods: IPS / IPS32 / pchtxt patches in a mod's exefs/ folder, as made for the Switch and its emulators
 // (runtime/code_patches.c). The game code is recompiled from main on the player's PC, so they are applied to a copy of
 // main (exefs/main.patched) that the game code is built from and the game loads. The patches switched on are part of
-// the game code's id (gamelib_id): switching one on or off rebuilds the game code at the next start.
+// the game code's id (gamelib_id): switching one on or off rebuilds the game code at the next start. A code mod's own
+// library (runtime/codemod.h) is built from that same patched main and its id is made from gamelib_id, so it carries
+// the patch set too: switching a patch mod on or off rebuilds it as well, and a library built without the patches is
+// never loaded. `make gen CODEMOD=` (a developer build) can't see a player's mods: it makes the library from the
+// unpatched main, and the game builds it again (with the patches) when a patch mod is on.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
