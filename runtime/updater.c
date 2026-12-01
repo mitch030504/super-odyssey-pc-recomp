@@ -3,7 +3,8 @@
 //   the program's files replaced in its folder.
 // - Linux: the system's curl (SteamOS and every desktop distribution have it), the release's AppImage downloaded next to
 //   the running one and renamed over it (Linux lets a running program's file be replaced), SHA-256 from nxcrypto.
-// - macOS: not offered.
+// - macOS: no update check of its own (below), but download_https_file - Settings > Online's SMOO-Plus and the
+//   translation's package - uses the system's /usr/bin/curl.
 #include "updater.h"
 
 #include <pthread.h>
@@ -96,6 +97,81 @@ static bool json_str(const char *p, const char *end, const char *key, char *out,
     }
     return false;
 }
+
+#if defined(__linux__) || defined(__APPLE__)
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+extern char **environ;
+
+// GET url into the file out with the system's curl (HTTPS only, redirects followed: GitHub's release files live on
+// its download host). Linux has curl on PATH; macOS always ships /usr/bin/curl with the system's TLS, so it is started
+// by its absolute path. total (may be 0): the expected size, for the progress. HTTP status, or -1 (no curl, no network).
+static int curl_transfer(const char *url, const char *out, bool api, uint64_t total, uint64_t limit,
+                         DownloadProgress progress, void *ctx) {
+    if (strncmp(url, "https://", 8)) return -1;
+    int pfd[2];
+    if (pipe(pfd)) return -1;
+    const char *argv[32];
+    char max_size[32];
+    int n = 0;
+    argv[n++] = "curl", argv[n++] = "-sSL", argv[n++] = "--proto", argv[n++] = "=https", argv[n++] = "--proto-redir";
+    argv[n++] = "=https", argv[n++] = "--connect-timeout", argv[n++] = "15", argv[n++] = "--max-time";
+    argv[n++] = api ? "30" : limit ? "60" : "3600", argv[n++] = "-A", argv[n++] = "SuperOdysseyRecomp-Updater";  // (nothing about the player)
+    if (api) argv[n++] = "-H", argv[n++] = "Accept: application/vnd.github+json";
+    if (limit) {
+        snprintf(max_size, sizeof max_size, "%llu", (unsigned long long)limit);
+        argv[n++] = "--max-filesize", argv[n++] = max_size;
+    }
+    argv[n++] = "-o", argv[n++] = out, argv[n++] = "-w", argv[n++] = "%{http_code}", argv[n++] = "--", argv[n++] = url;
+    argv[n] = NULL;
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, pfd[1], 1);
+    posix_spawn_file_actions_addclose(&fa, pfd[0]);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    pid_t pid;
+#ifdef __APPLE__
+    int err = posix_spawn(&pid, "/usr/bin/curl", &fa, NULL, (char *const *)argv, environ);
+#else
+    int err = posix_spawnp(&pid, "curl", &fa, NULL, (char *const *)argv, environ);
+#endif
+    posix_spawn_file_actions_destroy(&fa);
+    close(pfd[1]);
+    if (err) { close(pfd[0]); LOG("[update] curl couldn't be started (%s)\n", strerror(err)); return -1; }
+    int status = 0;
+    for (;;) {
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid || (w < 0 && errno != EINTR)) break;
+        struct stat st;
+        uint64_t got = stat(out, &st) == 0 ? (uint64_t)st.st_size : 0;
+        if ((limit && got > limit) || (progress && !progress(got, total, ctx))) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+            close(pfd[0]);
+            return -1;
+        }
+        if (!progress && total) {
+            pthread_mutex_lock(&g_lock);
+            g_st.progress = (float)((double)got / (double)total) * 0.95f;
+            pthread_mutex_unlock(&g_lock);
+        }
+        struct timespec ts = {0, 200 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+    }
+    char code[8] = "";
+    ssize_t r = read(pfd[0], code, sizeof code - 1);
+    close(pfd[0]);
+    code[r > 0 ? r : 0] = 0;
+    int http = atoi(code);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 && http > 0 ? http : -1;
+}
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -191,17 +267,7 @@ static int fetch_json(const char *url, char **body, size_t *len) { return http_g
 #define DOWNLOAD_NAME "Windows download"
 
 #elif defined(__linux__)
-#include <errno.h>
-#include <fcntl.h>
-#include <signal.h>
-#include <spawn.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <time.h>
-#include <unistd.h>
-
 #include "nxcrypto.h"
-extern char **environ;
 
 #if defined(__aarch64__)
 #define ASSET_SUFFIX "-linux-aarch64.AppImage"
@@ -209,64 +275,6 @@ extern char **environ;
 #define ASSET_SUFFIX "-linux-x86_64.AppImage"
 #endif
 #define DOWNLOAD_NAME "Linux download"
-
-// GET url into the file out with the system's curl (HTTPS only, redirects followed: GitHub's release files live on
-// its download host). total (may be 0): the expected size, for the progress. HTTP status, or -1 (no curl, no network).
-static int curl_transfer(const char *url, const char *out, bool api, uint64_t total, uint64_t limit,
-                         DownloadProgress progress, void *ctx) {
-    if (strncmp(url, "https://", 8)) return -1;
-    int pfd[2];
-    if (pipe(pfd)) return -1;
-    const char *argv[32];
-    char max_size[32];
-    int n = 0;
-    argv[n++] = "curl", argv[n++] = "-sSL", argv[n++] = "--proto", argv[n++] = "=https", argv[n++] = "--proto-redir";
-    argv[n++] = "=https", argv[n++] = "--connect-timeout", argv[n++] = "15", argv[n++] = "--max-time";
-    argv[n++] = api ? "30" : limit ? "60" : "3600", argv[n++] = "-A", argv[n++] = "SuperOdysseyRecomp-Updater";  // (nothing about the player)
-    if (api) argv[n++] = "-H", argv[n++] = "Accept: application/vnd.github+json";
-    if (limit) {
-        snprintf(max_size, sizeof max_size, "%llu", (unsigned long long)limit);
-        argv[n++] = "--max-filesize", argv[n++] = max_size;
-    }
-    argv[n++] = "-o", argv[n++] = out, argv[n++] = "-w", argv[n++] = "%{http_code}", argv[n++] = "--", argv[n++] = url;
-    argv[n] = NULL;
-    posix_spawn_file_actions_t fa;
-    posix_spawn_file_actions_init(&fa);
-    posix_spawn_file_actions_adddup2(&fa, pfd[1], 1);
-    posix_spawn_file_actions_addclose(&fa, pfd[0]);
-    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
-    pid_t pid;
-    int err = posix_spawnp(&pid, "curl", &fa, NULL, (char *const *)argv, environ);
-    posix_spawn_file_actions_destroy(&fa);
-    close(pfd[1]);
-    if (err) { close(pfd[0]); LOG("[update] curl couldn't be started (%s)\n", strerror(err)); return -1; }
-    int status = 0;
-    for (;;) {
-        pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w == pid || (w < 0 && errno != EINTR)) break;
-        struct stat st;
-        uint64_t got = stat(out, &st) == 0 ? (uint64_t)st.st_size : 0;
-        if ((limit && got > limit) || (progress && !progress(got, total, ctx))) {
-            kill(pid, SIGKILL);
-            waitpid(pid, &status, 0);
-            close(pfd[0]);
-            return -1;
-        }
-        if (!progress && total) {
-            pthread_mutex_lock(&g_lock);
-            g_st.progress = (float)((double)got / (double)total) * 0.95f;
-            pthread_mutex_unlock(&g_lock);
-        }
-        struct timespec ts = {0, 200 * 1000 * 1000};
-        nanosleep(&ts, NULL);
-    }
-    char code[8] = "";
-    ssize_t r = read(pfd[0], code, sizeof code - 1);
-    close(pfd[0]);
-    code[r > 0 ? r : 0] = 0;
-    int http = atoi(code);
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0 && http > 0 ? http : -1;
-}
 
 static int curl_get(const char *url, const char *out, bool api, uint64_t total) {
     return curl_transfer(url, out, api, total, 0, NULL, NULL);
@@ -780,7 +788,7 @@ void updater_startup(void) {
     unsetenv("ODYSSEY_WAIT_PID");
 }
 
-#else  // macOS: updates come with the platform's own download for now
+#else  // macOS: no update check of its own (download_https_file, below, is still the shared transport)
 void updater_startup(void) {}
 void updater_auto_check(void) {}
 void updater_check(void) {}
@@ -825,7 +833,7 @@ bool download_https_file(const char *url, const char *path, uint64_t limit,
     LimitedDownload d = {.file = file, .limit = limit, .progress = progress, .ctx = ctx};
     status = http_get(url, limited_sink, &d, NULL, NULL, NULL);
     if (fclose(file)) status = -1;
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__APPLE__)
     status = curl_transfer(url, path, false, limit, limit, progress, ctx);
 #else
     (void)path; (void)ctx;

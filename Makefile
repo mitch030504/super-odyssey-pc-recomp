@@ -663,17 +663,29 @@ $(SMOO_INSTALL_TEST): tests/smoo_install_test.c runtime/smoo_install.c runtime/s
 	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
 		-DHLE_FUNCS_HASH=0x$(if $(strip $(HLE_FUNCS_HASH)),$(HLE_FUNCS_HASH),$(error HLE_FUNCS_HASH: $(HLE_FUNCS_PY) tools/hle_funcs.py --hash runtime printed nothing))ull \
 		-o $@ tests/smoo_install_test.c runtime/smoo_install.c runtime/mods.c runtime/codemod.c runtime/codemod_modules.c \
-		runtime/code_patches.c runtime/nxcrypto.c -lpthread
+		runtime/code_patches.c runtime/nxcrypto.c $(if $(filter macos,$(PLATFORM)),,-lpthread)
 
-ifeq ($(PLATFORM),linux)
+# The transport itself (runtime/updater.c's download_https_file, runtime/download.h): tests/download_https_test.c fetches
+# that release's real zip with the platform's transport (curl on Linux and macOS - /usr/bin/curl there - WinHTTP on
+# Windows) into a temporary file and checks its pinned size and SHA-256. Network only: the test skips unless
+# ODYSSEY_TEST_NETWORK=1 (the macOS CI job's step sets it), so a local or offline run still passes.
+DOWNLOAD_HTTPS_TEST := $(B)/test_download_https$(if $(filter windows,$(PLATFORM)),.exe)
+$(DOWNLOAD_HTTPS_TEST): tests/download_https_test.c runtime/updater.c runtime/download.h runtime/codemod.h runtime/nxcrypto.c \
+		runtime/settings.h runtime/platform.h runtime/rt.h runtime/updater.h runtime/version.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-o $@ tests/download_https_test.c runtime/updater.c runtime/nxcrypto.c $(if $(filter macos,$(PLATFORM)),,-lpthread)
+
+ifneq ($(filter linux macos,$(PLATFORM)),)
 .PHONY: test-smoo-install
-test-smoo-install: $(SMOO_INSTALL_TEST)
+test-smoo-install: $(SMOO_INSTALL_TEST) $(DOWNLOAD_HTTPS_TEST)
 	@test -n "$(SMOO_ZIP)" || test -n "$$SMOO_TEST_ZIP" || { echo "test-smoo-install: SMOO_ZIP=<the SMOO-Plus release's zip>"; exit 2; }
 	SMOO_TEST_ZIP="$${SMOO_TEST_ZIP:-$(SMOO_ZIP)}" $(SMOO_INSTALL_TEST)
+	$(DOWNLOAD_HTTPS_TEST)
 else
 .PHONY: test-smoo-install
 test-smoo-install:
-	@echo "test-smoo-install: Linux only (the test's process shim and fork)"; exit 2
+	@echo "test-smoo-install: Linux and macOS only (the test's process shim and fork)"; exit 2
 endif
 
 $(B)/rt/platform/windows_rc.o: runtime/platform/windows.rc runtime/platform/app.manifest docs/icon/icon.ico

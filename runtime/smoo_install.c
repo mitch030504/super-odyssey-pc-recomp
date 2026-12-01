@@ -12,7 +12,8 @@
 // verified copy (or none). A failure removes the temporary folder and leaves whatever was installed before.
 //
 // The extraction is the same as the Brazilian translation's installer (runtime/ptbr_install.c): Windows' system tar
-// (bsdtar), Linux's bundled bsdtar. Only a zip whose SHA-256 matches is unpacked, so no path in it is the player's.
+// (bsdtar), Linux's bundled bsdtar, macOS's /usr/bin/tar (also bsdtar). Only a zip whose SHA-256 matches is unpacked, so
+// no path in it is the player's.
 #include "smoo_install.h"
 
 #include <errno.h>
@@ -247,13 +248,7 @@ static void *worker(void *unused) {
         }
     } else if (!download_https_file(CODEMOD_SMOO_ZIP_URL, zip, CODEMOD_SMOO_ZIP_SIZE, progress, NULL, why, sizeof why)) {
         LOG("[online] the download failed: %s\n", why[0] ? why : "(no reason)");
-#ifdef __APPLE__
-        // (runtime/updater.c: macOS has no download of its own yet, so download_https_file can't succeed there)
-        snprintf(error, sizeof error, "This build can't download SMOO-Plus on macOS yet: put the release in mods/ and "
-                                      "switch it on there. Nothing was installed.");
-#else
         snprintf(error, sizeof error, "Couldn't download SMOO-Plus. Check the connection, then Retry.");
-#endif
         goto done;
     }
     if (atomic_load(&g_cancelled)) goto done;
@@ -265,8 +260,8 @@ static void *worker(void *unused) {
     }
     state(SMOO_INSTALL_EXTRACT, 1, NULL);
     if (!unpack(zip, unpacked, log_path)) {
-        snprintf(error, sizeof error, "Couldn't unpack SMOO-Plus: Windows' system tar (or Linux's bsdtar) isn't there, or "
-                                      "the download was damaged. Nothing was installed.");
+        snprintf(error, sizeof error, "Couldn't unpack SMOO-Plus: the system's tar or bsdtar isn't there, or the download "
+                                      "was damaged. Nothing was installed.");
         goto done;
     }
     if (!smoo_install_check_dir(unpacked, error, sizeof error)) goto done;

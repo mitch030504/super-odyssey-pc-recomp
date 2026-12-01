@@ -6,9 +6,9 @@
 # and players build the game code from their own copy.
 #
 # Two jobs, as in the fork's macos-build.yml: a quick compile check of the runtime on every PR, with the guest window's
-# memory test (make test-mac-native: tests/mac_alias_test.c); and the DMG itself when asked (the full DMG is heavy: SDL3
-# + LGPL FFmpeg + a relocatable Python built from source, the frozen generator, zig, then the bundle) - add the
-# "build-macos" label to a PR, or dispatch manually.
+# memory test (make test-mac-native) and the SMOO-Plus download and installer (Settings > Online: the macOS curl
+# transport); and the DMG itself when asked (the full DMG is heavy: SDL3 + LGPL FFmpeg + a relocatable Python built
+# from source, the frozen generator, zig, then the bundle) - add the "build-macos" label to a PR, or dispatch manually.
 name: macos-build
 
 on:
@@ -38,6 +38,20 @@ jobs:
           make -j"$(sysctl -n hw.ncpu)" runtime-objs 2>&1 | tee build/check.log
       - name: Test the guest window's shared pages and aliases
         run: make test-mac-native
+      # Settings > Online's SMOO-Plus download goes through runtime/updater.c's download_https_file, on macOS with the
+      # system's /usr/bin/curl. The release's zip is fetched here (runtime/codemod.h's URL and pinned SHA-256), then
+      # tests/smoo_install_test.c unpacks it and tests/download_https_test.c fetches it again through the transport
+      # itself - the one step that allows the network (ODYSSEY_TEST_NETWORK=1; other runs skip that test).
+      - name: Download the SMOO-Plus release zip
+        run: |
+          ZIP="$RUNNER_TEMP/SMOO-Plus-SR-1.0.0-recomp.zip"
+          curl -fsSL --proto '=https' --proto-redir '=https' -o "$ZIP" \
+            "https://github.com/mitch030504/SMOO-Plus/releases/download/sr-1.0.0-recomp.1/SMOO-Plus-SR-1.0.0-recomp.zip"
+          echo "65012748f41becf4fabb6160f8eb9581e7667df3625706adc9d355a940f1c1b5  $ZIP" | shasum -a 256 -c -
+      - name: Test the SMOO-Plus download and installer
+        env:
+          ODYSSEY_TEST_NETWORK: '1'
+        run: make test-smoo-install SMOO_ZIP="$RUNNER_TEMP/SMOO-Plus-SR-1.0.0-recomp.zip"
       - name: Log on failure
         if: failure()
         run: |
