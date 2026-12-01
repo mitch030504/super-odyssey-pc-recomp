@@ -35,14 +35,16 @@ int plat_protect(uint64_t addr, uint64_t size, int prot);  // 0 on success
 // docs/smoo-plus.md). A code mod's LibHakkun maps an RW alias of every module's .text and .rodata and
 // writes the game's code through it; a write through the alias must be the code at the original address (the multiply
 // lifted copies of it check the words there, runtime/codemod_sites.c). Linux has it (shared mappings); Windows has it with
-// the window reserved as 64 KB placeholders (platform/windows_mem.c; plain Windows would return false). On macOS they
-// return false and the code mod doesn't load (the game runs vanilla).
+// the window reserved as 64 KB placeholders (platform/windows_mem.c; plain Windows would return false); macOS has it with
+// Mach VM (platform/macos.c: mach_vm_remap of the same pages, which needs the alias at the same offset in its page(s) as
+// its source - 16 KB pages on Apple Silicon).
 // [addr, addr+size): SHARED, zeroed pages instead of the window's private ones (the range is inside the guest window;
 // before the image is copied in).
 bool plat_share(uint64_t addr, uint64_t size);
 // A second mapping of those pages at dst: a write at dst is a write at src (and back). src must be shared (plat_share).
 bool plat_alias(uint64_t dst, uint64_t src, uint64_t size);
-// The alias gone again: [dst, dst+size) back to the window's own (private, PROT_NONE) pages.
+// The alias gone again: [dst, dst+size) back to the window's own pages (Linux: PROT_NONE; Windows: placeholders;
+// macOS: fresh zero pages, as plat_reset_guest).
 bool plat_unalias(uint64_t dst, uint64_t size);
 
 // ---- time

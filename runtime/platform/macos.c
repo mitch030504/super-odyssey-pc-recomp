@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "../platform.h"
+#include "../rt.h"  // GUEST_RESERVE_LO / GUEST_HI (the window the aliases live in)
 
 static mach_timebase_info_data_t tb;
 
@@ -88,20 +89,74 @@ int plat_protect(uint64_t addr, uint64_t size, int prot) {
     return mprotect((void *)(uintptr_t)addr, size, p);
 }
 
-// A code mod's RW alias of the modules' code (platform.h, kernel.c svcMapProcessMemory): not here yet. It needs one
-// anonymous VM object mapped twice (mach_vm_allocate MACH_MAKE_MEMORY_ENTRY, mach_make_memory_entry_64, mach_vm_map); until
-// then the mod doesn't load (the game runs vanilla).
+// ---- shared pages and their aliases (a code mod's RW view of the modules' code: platform.h, kernel.c svcMapProcessMemory)
+// A shared range is anonymous VM memory (plat_share: mach_vm_allocate), and mach_vm_remap with copy=FALSE maps that
+// memory at another address rather than copying it: a write through the alias is a write at the original, which is what
+// LibHakkun's mapRoToRw needs (it writes the game's code through the alias, and the lifted code reads the words at the
+// original address). A Mach mapping covers whole pages - 16 KB on Apple Silicon, 4 KB on Intel Macs - so the alias has to
+// sit at the same offset in its page as its source, and a range is rounded to the pages it touches: the recomp fork's
+// LibHakkun picks 64 KB-congruent aliases (16 KB-congruent too); an official build's random 4 KB-aligned alias is refused,
+// which runtime/codemod.c codemod_runs_on keeps from loading here in the first place.
+extern vm_size_t vm_page_size;  // (<mach/vm_page_size.h>: the VM's page, not a hardware one)
+static uint64_t page_size(void) {
+    static uint64_t page;
+    if (!page) page = vm_page_size ? (uint64_t)vm_page_size : (uint64_t)getpagesize();
+    return page;
+}
+static bool inside_window(uint64_t addr, uint64_t size) {
+    return addr >= GUEST_RESERVE_LO && size && addr + size <= GUEST_HI;
+}
+
+// Fresh anonymous pages over the range, as Linux's MAP_SHARED|MAP_ANONYMOUS|MAP_FIXED and Windows' new section: a range
+// shared twice starts empty again, and the range is an object of its own for the aliases below.
 bool plat_share(uint64_t addr, uint64_t size) {
-    (void)addr; (void)size;
-    return false;
+    if (!inside_window(addr, size)) return false;
+    uint64_t page = page_size();
+    mach_vm_address_t a = addr & ~(page - 1);
+    uint64_t len = ((addr + size + page - 1) & ~(page - 1)) - a;
+    if (mach_vm_allocate(mach_task_self(), &a, len, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE) != KERN_SUCCESS) {
+        fprintf(stderr, "[plat] share %llx+%llx: no pages\n", (unsigned long long)addr, (unsigned long long)size);
+        return false;
+    }
+    return true;
 }
+
 bool plat_alias(uint64_t dst, uint64_t src, uint64_t size) {
-    (void)dst; (void)src; (void)size;
-    return false;
+    if (!inside_window(dst, size) || !inside_window(src, size)) return false;
+    if (dst < src + size && src < dst + size) return false;  // (the alias is somewhere else)
+    uint64_t page = page_size();
+    if ((dst - src) % page) {
+        fprintf(stderr, "[plat] alias %llx of %llx+%llx: they are at %llx and %llx in their %llu KB pages\n",
+                (unsigned long long)dst, (unsigned long long)src, (unsigned long long)size,
+                (unsigned long long)(dst % page), (unsigned long long)(src % page), (unsigned long long)(page >> 10));
+        return false;
+    }
+    uint64_t lo = src & ~(page - 1), low = src - lo;
+    uint64_t len = ((src + size + page - 1) & ~(page - 1)) - lo;
+    mach_vm_address_t a = (mach_vm_address_t)(dst - low);  // (the alias's page: the source page's start, moved by dst - src)
+    vm_prot_t cur = VM_PROT_NONE, max = VM_PROT_NONE;  // (VM_PROT_NONE: the source's protections)
+    kern_return_t kr = mach_vm_remap(mach_task_self(), &a, len, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+                                     mach_task_self(), lo, 0 /* copy: share the pages, don't copy them */, &cur, &max,
+                                     VM_INHERIT_NONE);
+    if (kr != KERN_SUCCESS) {
+        fprintf(stderr, "[plat] alias %llx of %llx+%llx: mach_vm_remap %llu KB at %llx: %d\n", (unsigned long long)dst,
+                (unsigned long long)src, (unsigned long long)size, (unsigned long long)(len >> 10),
+                (unsigned long long)(dst - low), (int)kr);
+        return false;
+    }
+    return true;
 }
+
 bool plat_unalias(uint64_t dst, uint64_t size) {
-    (void)dst; (void)size;
-    return false;
+    if (!inside_window(dst, size)) return false;
+    uint64_t page = page_size();
+    mach_vm_address_t a = dst & ~(page - 1);
+    uint64_t len = ((dst + size + page - 1) & ~(page - 1)) - a;
+    if (mach_vm_allocate(mach_task_self(), &a, len, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE) != KERN_SUCCESS) {
+        fprintf(stderr, "[plat] unalias %llx+%llx: no fresh pages\n", (unsigned long long)dst, (unsigned long long)size);
+        return false;
+    }
+    return true;
 }
 
 uint64_t plat_now_ns(void) {

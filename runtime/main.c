@@ -137,6 +137,9 @@ void rq_drain(void);                  // nvn/rqueue.c: the queued lists, fences 
 void interp_quiesce(void);            // nvn/vulkan/device.c: a frame's matching / replay, queued or running
 void vk_shader_jobs_quiesce(void);    // nvn/vulkan/exec.c: shader jobs (they read the shader code)
 #endif
+// (macOS has none of those: the Metal backend has no render thread (rqueue.c rq_enabled), no interpolation thread and no
+// background shader jobs - it translates, compiles and submits on the game thread - and its backend_reset waits for the
+// GPU and drops the guest heap's wrapper itself, metal.m. The audio threads and the render queue above apply to every OS.)
 
 // Reboot, step 1.5: every host thread that may read the game's memory stops before the backend drops it. The audio
 // mixer did not, and read wave data in the unmapped heap during a restart (renderer_tick -> adpcm_next, signal 11).
@@ -201,16 +204,9 @@ static void boot(const char *root) {
     // library (odyssey_game-<its hash>.<ext>, runtime/codemod.h) is a developer build - `make codemod` (README) - not
     // something the game builds for the player yet. Without it there is no subsdk4 either: the mod's hooks aren't in
     // the game code this run.
-#ifdef __APPLE__
-    // (a code mod needs shared pages for LibHakkun's RW aliases: platform/linux.c and platform/windows_mem.c have them.
-    // runtime/mods.c answers MOD_CODE_NEEDS_OS on macOS before any build, so this is the boot's safety net)
-    if (codemod_state()->mod) {
-        LOG("[codemod] %s: code mods run on Linux and Windows for now: running without the mod\n", codemod_state()->mod->name);
-        codemod_off();
-    }
-#elif defined(_WIN32)
+#ifdef _WIN32
     // (Windows maps the aliases only with the window in placeholder mode: platform/windows_mem.c; an older Windows
-    // without VirtualAlloc2 / MapViewOfFile3 got the plain window, and the mod can't run - as on macOS)
+    // without VirtualAlloc2 / MapViewOfFile3 got the plain window, and the mod can't run)
     {
         extern bool win_guest_placeholders(void);  // runtime/platform/windows_mem.c
         if (codemod_state()->mod && !win_guest_placeholders()) {
