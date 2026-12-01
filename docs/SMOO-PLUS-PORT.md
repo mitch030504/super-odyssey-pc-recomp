@@ -282,10 +282,11 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   `ODYSSEY_CC='Z:\home\mitchell\sopr-test-win\llvm-mingw-ucrt\llvm-mingw-20261117-ucrt-x86_64\bin\x86_64-w64-mingw32-clang.exe'`
   (llvm-mingw 20261117 UCRT, sha256 checked against GitHub's digest). Vanilla: 421 files in 478 s; the SR mod's library:
   442 files in 583 s. Real Windows is unaffected (zig works there); only Wine/Proton players would need a change.
-- *Speed:* the Windows build runs at 2-3 FPS under Proton on this PC (Ryzen 9950X3D, RADV), mostly idle (perf: ~0.2 of a
-  core busy in all) - a wait, not CPU. Upstream's own v1.0.8 Windows release does the same (1.4-1.5 FPS, same prefix and
-  compiler), and so does Proton's fsync instead of ntsync, so it is not this branch's (fsr4-steam-deck.md saw ~8 FPS on a
-  Deck). Proton is good for functional checks here (setup, loading, mods, connect), not for speed.
+- *Speed:* the first two minutes (boot, title, loading) run at 2-3 FPS under Proton on this PC (Ryzen 9950X3D, RADV),
+  mostly idle (perf: ~0.2 of a core busy in all) - a wait, not CPU. Upstream's own v1.0.8 Windows release does the same
+  (1.4-1.5 FPS, same prefix and compiler), and so does Proton's fsync instead of ntsync, so it is not this branch's
+  (fsr4-steam-deck.md saw ~8 FPS on a Deck). Later, in Cap Kingdom with SMOO-Plus, 11-17 FPS (minutes 2-4). Proton is good
+  for functional checks here (setup, loading, mods, connect), not for speed.
 - *The fork build on Windows* (CI zip of 01f9531): the setup builds both libraries (754 files, 565 s); at boot all 11 RW
   aliases map (`[kernel] MapProcessMemory ... (a code mod's RW alias)`: the placeholder / section-view path works in the
   app) and the mod's trampolines resolve. Then `nvos InitCheck: Use of nv::InitializeGraphics is required` (an SDK
@@ -297,4 +298,16 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   above used the checkout's generator, so it didn't show. The same fork build on Linux (checkout-built library): Cap
   Kingdom with the mod's "1P Speedrun SR-1.0.0" HUD, connected. Fixed in 45d63c1: the packages ship the names as
   `gamelib-src/hle_funcs.txt` (tools/hle_funcs.py), gen.py reads them with `--hle-funcs` and refuses a code mod's sdk
-  without them (`make test-hle-funcs`).
+  without them (`make test-hle-funcs`). With that package (CI of ce7f1a4): the Windows build's mod sdk has the HLE
+  original, NVN initializes, the mod connects to the server and Cap Kingdom runs with the "1P Speedrun SR-1.0.0" HUD
+  (5 minutes, no crash) - with no settings.byml in the save. With one, the mod read it, later deleted it to rewrite it,
+  and the SDK's DeleteFile aborted (0x1f4002): fs.c never closed a guest file's host fd (upstream too; Linux can delete
+  an open file, Windows can't). Fixed in b81f58d (IFile / IDirectory on_close; EACCES -> TargetLocked;
+  `make test-fs-hostfs`).
+- *After b81f58d* (CI zip): with settings.byml in the save the mod reads, deletes and rewrites it - no crash in 5
+  minutes, the libraries of the previous package reused (fs.c isn't in GAMELIB_ID). **Windows + Linux on one server**
+  (local Sanae6 server, 127.0.0.1:1031): each mod receives the other's Player Connect (Windows: the Linux player's tag
+  and capture info; Linux: the Windows player's costume and game info), and the Linux client's screen shows "SrWin
+  connected", the Windows player's Mario with its name tag and "2P Speedrun SR-1.0.0". No FATAL on either side.
+- *The official SR-1.0.0 on Windows* (same package): `[mods] ... its code mod can't run on Windows ... use the recomp
+  fork's build`, the vanilla library loads, no alias, no crash.
