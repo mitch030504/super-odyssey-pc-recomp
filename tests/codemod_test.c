@@ -1,10 +1,11 @@
 // Code mods, without a game install (runtime/codemod.h, runtime/codemod_modules.c, runtime/mods.c): a mod's folder in
 // mods/ in the console and the emulator layouts, its sha256 as the known mod's, its library's name and id, the single-mod
 // rule, and subsdk4's base (and the ones it can't have) from the modules' images - 1.0.0's own images give 0x7003800000
-// (codemod.h). The real runtime files run; the app's parts they ask for (the data root, settings, the loader's two readers
-// of an NSO's header, localization's files, the library's id) are here. No game files. The release's files (read-only) are
-// CODEMOD_RELEASE=<the Emulator zip's SMOO-Plus/ folder>. CODEMOD_TEST_TWO=1: the single-mod rule alone (the mods scanner
-// answers once per process).
+// (codemod.h). Online multiplayer (SMOO-Plus) off: a known code mod is NEEDS_ONLINE and isn't loaded (a forked child, as
+// the mods scanner answers once per process), its romfs/ files still apply; on: ACTIVE, as before. The real runtime files
+// run; the app's parts they ask for (the data root, settings, the loader's two readers of an NSO's header, localization's
+// files, the library's id) are here. No game files. The release's files (read-only) are CODEMOD_RELEASE=<the Emulator
+// zip's SMOO-Plus/ folder>. CODEMOD_TEST_TWO=1: the single-mod rule alone (the mods scanner answers once per process).
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -13,6 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 #include <unistd.h>
 
 #include "../runtime/codemod.h"
@@ -122,6 +126,10 @@ void settings_set_mod_off(const char *id, bool off) {
 }
 void settings_load(void) {}
 void settings_save(void) {}
+// Online multiplayer (SMOO-Plus) (runtime/settings.c settings_online): the test's own, read as often as asked (the app's
+// reads the setting once a start), so the forked child below can have it off and this process on.
+static bool g_online = true;
+bool settings_online(void) { return g_online; }
 
 // ---- the files a test makes: folders, copies, and an NSO's header (its segments' sizes: loader_nso_size's)
 static void mkdir_p(const char *p) {
@@ -193,6 +201,27 @@ static int copy_step(const char *op, const char *a, const char *b) {
     }
     if (system(cmd) != 0) return 0;
     return 1;
+}
+
+// Online multiplayer (SMOO-Plus) off: a known code mod in mods/ isn't loaded - its state is NEEDS_ONLINE, so there is no
+// subsdk4 and the game code is the vanilla library's - and its romfs/ files still apply, as with the code mods that can't
+// run (mods.c mods_files: applied is a romfs/ mod's, whatever its code does). The mods scanner answers once per process,
+// so this runs in a forked child, before this process's own scan (with Online on: ACTIVE, as before).
+static int online_off_check(void) {
+    int n = mods_count();
+    const ModInfo *m = n == 1 ? mods_get(0) : NULL;
+    check(n == 1 && m && m->code && m->code_state == MOD_CODE_NEEDS_ONLINE && m->code_name[0],
+          "Online off: the known code mod (%s) is NEEDS_ONLINE, not ACTIVE", m ? m->code_name : "(no mod)");
+    ModFile *v = NULL;
+    int files = mods_files(&v);
+    check(m && m->applied && files > 0, "Online off: its %d romfs/ files still apply", files);
+    mods_files_free(v, files);
+    CodeModState st;
+    check(!mods_codemod_scan(&st) && !st.mod, "Online off: mods_codemod_scan finds no code mod to run");
+    codemod_scan();
+    check(!codemod_state()->mod && !codemod_state()->base,
+          "Online off: codemod_scan leaves the vanilla library's code (no subsdk4, no base)");
+    return g_fail ? 1 : 0;
 }
 
 int main(void) {
@@ -332,6 +361,23 @@ int main(void) {
             check(copy_file(sub, at), "the release's subsdk4 in it");
         }
 
+        // Online multiplayer (SMOO-Plus) off first, in a child: the known mod isn't loaded at all (then this process scans
+        // with it on - ACTIVE, as before).
+#ifndef _WIN32
+        g_online = false;
+        pid_t pid = fork();
+        if (pid == 0) _exit(online_off_check());
+        g_online = true;
+        if (pid > 0) {
+            int status = 0;
+            waitpid(pid, &status, 0);
+            check(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+                  "Online off (in the forked child): a known code mod in mods/ isn't loaded");
+        } else {
+            check(0, "fork for the Online off check");
+        }
+#endif
+
         // Which known release the folder is (CODEMOD_EXPECT, default 0.6.0-pre): its name and its sha256's first bytes,
         // written out here so the test doesn't take them from the table it checks. alias64k: its LibHakkun picks an RW
         // alias address congruent to the source modulo 64 KB (only the recomp fork's build), which Windows needs.
@@ -351,9 +397,10 @@ int main(void) {
               0x73, 0x54, 0x69, 0xfd, 0x60, 0xb2, 0x5e, 0x15, 0xb8, 0x3c, 0x0d, 0x45, 0x2d, 0x49, 0xb5, 0x9f}, true},
         };
 
-        // The OS rule (runtime/codemod.h codemod_runs_on, runtime/mods.h mods_code_state): Linux runs every known release;
-        // on Windows only the recomp fork's build can map its RW aliases (64 KB-congruent), so the official ones are
-        // refused there (MOD_CODE_NEEDS_OS) instead of dying at boot.
+        // The OS and Online rules (runtime/codemod.h codemod_runs_on, runtime/mods.h mods_code_state): Linux runs every
+        // known release; on Windows only the recomp fork's build can map its RW aliases (64 KB-congruent), so the official
+        // ones are refused there (MOD_CODE_NEEDS_OS) instead of dying at boot. With Online multiplayer (SMOO-Plus) off, a
+        // release that would run is NEEDS_ONLINE (and the game version's and the OS's rules still come first).
         for (size_t r = 0; r < sizeof RELEASES / sizeof RELEASES[0]; r++) {
             const CodeMod *cm = codemod_known(RELEASES[r].sha256);
             check(cm != NULL && !strcmp(cm->name, RELEASES[r].name), "%s is a known code mod (%s)", RELEASES[r].name,
@@ -362,12 +409,20 @@ int main(void) {
             check(codemod_runs_on(cm, true) == RELEASES[r].alias64k, "%s on Windows: %s", RELEASES[r].name,
                   codemod_runs_on(cm, true) ? "runs (its aliases are 64 KB-congruent)"
                                             : "refused (its aliases aren't 64 KB-congruent)");
-            check(mods_code_state(true, cm, false) == MOD_CODE_ACTIVE, "%s: ACTIVE on Linux", RELEASES[r].name);
-            check(mods_code_state(true, cm, true) == (RELEASES[r].alias64k ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_OS),
+            check(mods_code_state(true, cm, false, true) == MOD_CODE_ACTIVE, "%s: ACTIVE on Linux with Online on",
+                  RELEASES[r].name);
+            check(mods_code_state(true, cm, false, false) == MOD_CODE_NEEDS_ONLINE,
+                  "%s: NEEDS_ONLINE on Linux with Online multiplayer (SMOO-Plus) off", RELEASES[r].name);
+            check(mods_code_state(true, cm, true, true) == (RELEASES[r].alias64k ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_OS),
                   "%s: %s on Windows", RELEASES[r].name, RELEASES[r].alias64k ? "ACTIVE" : "NEEDS_OS");
-            check(mods_code_state(false, cm, false) == MOD_CODE_NEEDS_GAME &&
-                  mods_code_state(false, cm, true) == MOD_CODE_NEEDS_GAME,
-                  "%s: NEEDS_GAME for other game files (on either OS)", RELEASES[r].name);
+            check(mods_code_state(true, cm, true, false) == (RELEASES[r].alias64k ? MOD_CODE_NEEDS_ONLINE : MOD_CODE_NEEDS_OS),
+                  "%s: %s on Windows with Online off", RELEASES[r].name,
+                  RELEASES[r].alias64k ? "NEEDS_ONLINE" : "NEEDS_OS (its code can't run there at all)");
+            check(mods_code_state(false, cm, false, true) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, true, true) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, false, false) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, true, false) == MOD_CODE_NEEDS_GAME,
+                  "%s: NEEDS_GAME for other game files (on either OS, Online on or off)", RELEASES[r].name);
         }
         check(!codemod_runs_on(NULL, false) && !codemod_runs_on(NULL, true), "no mod: no code to run on either OS");
         const char *expect_name = getenv("CODEMOD_EXPECT");

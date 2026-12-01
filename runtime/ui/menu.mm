@@ -1951,7 +1951,7 @@ static void online_server_rows(void) {
     const char *cur = g_settings.smoo_server;
     if (!g_settings.online) {
         opt_disable_next();
-        opt_action("Server", cur[0] ? cur : "Ask in the game", "Turn Online on to load the list.");
+        opt_action("Server", cur[0] ? cur : "Ask in the game", "Turn Online multiplayer (SMOO-Plus) on to load the list.");
         return;
     }
     // (the menu calls this every frame; smooit_refresh_start's 5-minute limit makes the repeated calls free, and the
@@ -2013,10 +2013,11 @@ static void online_server_rows(void) {
     }
 }
 
-// Online (settings.c settings_online, settings_player_name; hle/nifm.c, services/acc.c): what a code mod's multiplayer
-// needs - the network, as a Switch with a connection has it (off: the vanilla Switch's, no connection), and the account
-// nickname the other players see. Both are read once a start, so a change is the next start's, and the section and rows
-// say so while one is pending (as the mods' switches above).
+// Online multiplayer (SMOO-Plus) (settings.c settings_online, settings_player_name; hle/nifm.c, services/acc.c, and the
+// code mods, runtime/mods.c): one switch for the network - as a Switch with a connection has it (off: the vanilla
+// Switch's, no connection) - and for a SMOO-Plus mod's code, and the account nickname the other players see. All are read
+// once a start, so a change is the next start's, and the section and rows say so while one is pending (as the mods'
+// switches above).
 static void online_section(void) {
     // (ODYSSEY_ONLINE=0 / 1: this run's, whatever the setting says - read once, so the setting still says the next one's)
     const char *env = getenv("ODYSSEY_ONLINE");
@@ -2032,25 +2033,33 @@ static void online_section(void) {
     const char *name_env = getenv("ODYSSEY_PLAYER_NAME");
     bool name_pending = !(name_env && *name_env) &&
                         strncmp(g_settings.player_name[0] ? g_settings.player_name : "Link", name_start, 32) != 0;
-    char desc[800];
-    snprintf(desc, sizeof desc, "The game can reach the internet, as a Switch with a connection. The online mod (Super "
-                                "Mario Odyssey: Online) needs it to reach its server. Off: as a Switch with no connection. "
-                                "Applies the next time the game starts.%s%s",
-             env && *env ? "\n\nODYSSEY_ONLINE is set in this session's environment: this run goes by it, whatever this "
-                           "says." : "",
-             online_pending ? "\n\nRestart the game to apply." : "");
+    char desc[1200];
+    // (each part its own translation, as the menu's other rows with a pending note: i18n.mm keys a string whole)
+    snprintf(desc, sizeof desc, "%s%s%s",
+             tr("One switch for the network and for SMOO-Plus: on, the game can reach the internet, as a Switch with a "
+                "connection, and a SMOO-Plus mod in mods/ is loaded - its own game code is built at the next start (a few "
+                "minutes, once) - so players can meet on a server. Off (the default): as a Switch with no connection, and "
+                "the code of any code mod in mods/ is ignored (its files still apply). Applies the next time the game "
+                "starts."),
+             env && *env ? tr("\n\nODYSSEY_ONLINE is set in this session's environment: this run goes by it, whatever this "
+                              "says.") : "",
+             online_pending ? tr("\n\nRestart the game to apply.") : "");
     opt_section(online_pending || name_pending ? "Online - restart the game to apply" : "Online");
-    opt_toggle("Online", &g_settings.online, false, desc);
-    char name_desc[700];
-    snprintf(name_desc, sizeof name_desc, "Your name for other players on an online mod's server, as your Switch account's "
-                                          "nickname. Up to 32 characters; empty: Link. Applies the next time the game starts.%s",
-             name_pending ? "\n\nRestart the game to apply." : "");
+    opt_toggle("Online multiplayer (SMOO-Plus)", &g_settings.online, false, desc);
+    char name_desc[900];
+    snprintf(name_desc, sizeof name_desc, "%s%s%s",
+             tr("Your name for other players on an online mod's server, as your Switch account's nickname. Up to 32 "
+                "characters; empty: Link. Applies the next time the game starts."),
+             g_settings.online ? "" : tr("\n\nNeeds Online multiplayer (SMOO-Plus) on."),
+             name_pending ? tr("\n\nRestart the game to apply.") : "");
+    if (!g_settings.online) opt_disable_next();
     opt_text("Player name", g_settings.player_name, sizeof g_settings.player_name, "Link", name_desc);
     online_server_rows();
 }
 
 // Mods (runtime/mods.h): the folders in mods/ with game files, each on or off (applies the next time the game starts);
-// a known code mod (runtime/codemod.h) runs as the game's fourth module - one at a time, 1.0.0 only.
+// a known code mod (runtime/codemod.h) runs as the game's fourth module - one at a time, 1.0.0 only, with Online
+// multiplayer (SMOO-Plus) on.
 static void tab_mods(float scale) {
     const char *how = "Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch "
                       "emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. "
@@ -2079,13 +2088,17 @@ static void tab_mods(float scale) {
                 else
                     k += snprintf(d + k, sizeof d - k, "%s%s\n\n", m->on ? "Its code runs with the game's." : "Its code is off.",
                                   // (a code mod that reaches a server: the Online setting lets it, off as the vanilla Switch)
-                                  m->on && !g_settings.online ? " It needs Online (below) on to reach a server." : "");
+                                  m->on && !g_settings.online ? " It needs Online multiplayer (SMOO-Plus) on (below) to reach a server." : "");
             } else if (m->code_state == MOD_CODE_NEEDS_GAME) {
                 k += snprintf(d + k, sizeof d - k, "A code mod: %s. It needs game 1.0.0, and these game files are "
                               "another version, so it can't run.\n\n", m->code_name);
             } else if (m->code_state == MOD_CODE_NEEDS_OS) {
                 k += snprintf(d + k, sizeof d - k, "A code mod: %s. This build of it can't run on Windows (its memory "
                               "mapping needs Linux); the recomp fork's build of the same release can.\n\n", m->code_name);
+            } else if (m->code_state == MOD_CODE_NEEDS_ONLINE) {
+                k += snprintf(d + k, sizeof d - k, "A code mod: %s. It needs Online multiplayer (SMOO-Plus) on - Mods > "
+                              "Online - so its code doesn't run; the game code is the original's, and this mod's own files "
+                              "still apply.\n\n", m->code_name);
             } else if (m->code_state == MOD_CODE_OTHER) {
                 k += snprintf(d + k, sizeof d - k, "A code mod, but not one this version can run (only subsdk4, as the "
                               "online mod's).\n\n");

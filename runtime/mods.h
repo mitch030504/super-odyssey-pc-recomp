@@ -4,9 +4,10 @@
 // (mods/Luigi/atmosphere/contents/0100000000010000/romfs/, mods/contents/0100000000010000/Luigi/romfs/).
 // runtime/services/fs.c serves their files in place of the game's; the menu's Mods tab switches them on and off
 // (settings.ini, applies the next time the game starts).
-// Code mods (a mod's own code in exefs/subsdk4) run only when they are known (runtime/codemod.h) and the game is the
-// version they need: then it is a fourth module, as rtld loads one (runtime/loader.c). Any other exefs/ can't apply:
-// the game code is recompiled from the original - such mods are listed, greyed out.
+// Code mods (a mod's own code in exefs/subsdk4) run only when they are known (runtime/codemod.h), the game is the
+// version they need and Online multiplayer (SMOO-Plus) is on (settings.online): then it is a fourth module, as rtld
+// loads one (runtime/loader.c). Any other exefs/ can't apply: the game code is recompiled from the original - such mods
+// are listed, greyed out.
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -14,11 +15,15 @@
 
 #include "codemod.h"
 
-enum { MOD_CODE_NONE, MOD_CODE_ACTIVE, MOD_CODE_NEEDS_GAME, MOD_CODE_NEEDS_OS, MOD_CODE_UNKNOWN, MOD_CODE_OTHER };
+enum { MOD_CODE_NONE, MOD_CODE_ACTIVE, MOD_CODE_NEEDS_GAME, MOD_CODE_NEEDS_OS, MOD_CODE_NEEDS_ONLINE, MOD_CODE_UNKNOWN,
+       MOD_CODE_OTHER };
 // MOD_CODE_NEEDS_GAME: a known code mod, for game 1.0.0 - the only one any is made for; another game's files: the menu's
 // "needs game 1.0.0", and its code can't run (the game code stays the vanilla library's)
 // MOD_CODE_NEEDS_OS: a known code mod for these game files, whose code can't run on this OS (Windows: the official
 // builds' RW aliases aren't 64 KB-congruent; codemod_runs_on): as NEEDS_GAME, its code can't run
+// MOD_CODE_NEEDS_ONLINE: a known code mod for these game files, with Online multiplayer (SMOO-Plus) off (settings.online,
+// settings_online): a code mod is for online play, so off the app is the vanilla one - as NEEDS_GAME, its code can't run
+// (and its romfs/ files still apply, as with every code mod that can't run)
 // MOD_CODE_UNKNOWN: a code patch that isn't a known code mod: it can't be used (the log and the menu say so, as before)
 // MOD_CODE_OTHER: subsdk2, subsdk3, ... - only subsdk4 (LibHakkun) is supported
 
@@ -48,9 +53,10 @@ enum { MOD_REPLACED, MOD_ADDED, MOD_SKIPPED };
 #ifdef __cplusplus
 extern "C" {
 #endif
-// code_state's rule apart from the files: ACTIVE when the game matches and the mod's code runs on this OS (codemod_runs_on),
-// else NEEDS_GAME / NEEDS_OS. `windows`: the OS to ask about (the test asks both).
-int mods_code_state(bool game_matches, const CodeMod *cm, bool windows);
+// code_state's rule apart from the files: ACTIVE when the game matches, the mod's code runs on this OS (codemod_runs_on)
+// and Online multiplayer (SMOO-Plus) is on, else NEEDS_GAME / NEEDS_OS / NEEDS_ONLINE. `windows`: the OS to ask about;
+// `online`: the setting (the test asks both).
+int mods_code_state(bool game_matches, const CodeMod *cm, bool windows, bool online);
 int mods_count(void);  // the mods in mods/, in priority order (their names, alphabetical)
 const ModInfo *mods_get(int i);
 void mods_set_on(int i, bool on);  // menu: saved in settings.ini, applies the next time the game starts

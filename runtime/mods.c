@@ -240,10 +240,12 @@ static bool game_matches(const CodeMod *cm) {
 }
 
 // A known code mod's state on this OS (code_state's rule, apart from the files): ACTIVE when the mod runs here, else
-// NEEDS_GAME (another game version) or NEEDS_OS (Windows: its RW aliases aren't 64 KB-congruent). `windows`: the OS asked.
-int mods_code_state(bool game_matches, const CodeMod *cm, bool windows) {
+// NEEDS_GAME (another game version), NEEDS_OS (Windows: its RW aliases aren't 64 KB-congruent) or NEEDS_ONLINE (Online
+// multiplayer (SMOO-Plus) off: a code mod is for online play). `windows`: the OS asked; `online`: the setting's answer.
+int mods_code_state(bool game_matches, const CodeMod *cm, bool windows, bool online) {
     if (!game_matches) return MOD_CODE_NEEDS_GAME;
-    return codemod_runs_on(cm, windows) ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_OS;
+    if (!codemod_runs_on(cm, windows)) return MOD_CODE_NEEDS_OS;
+    return online ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_ONLINE;
 }
 
 // Whether this OS maps an RW alias only at an address congruent to the source modulo 64 KB (Windows: codemod_runs_on).
@@ -256,10 +258,11 @@ static bool os_alias_64k(void) {
 }
 
 // A mod's code: CODEMOD_NONE, or why it can't run - MOD_CODE_UNKNOWN (not a known code mod), MOD_CODE_OTHER (not a
-// subsdk4), MOD_CODE_NEEDS_GAME (a known one, for another game version) or MOD_CODE_NEEDS_OS (a known one, for this game,
-// whose code this OS can't map); MOD_CODE_ACTIVE: it can run. Its subsdk4 is hashed once here (`known` says which ones this
-// build runs: runtime/codemod.c's codemod_known; the test's, its own) and the hash kept (m->code_sha256: mods_codemod_scan
-// reads it, no second read of the file).
+// subsdk4), MOD_CODE_NEEDS_GAME (a known one, for another game version), MOD_CODE_NEEDS_OS (a known one, for this game,
+// whose code this OS can't map) or MOD_CODE_NEEDS_ONLINE (a known one, with Online multiplayer (SMOO-Plus) off);
+// MOD_CODE_ACTIVE: it can run. Its subsdk4 is hashed once here (`known` says which ones this build runs: runtime/codemod.c's
+// codemod_known; the test's, its own) and the hash kept (m->code_sha256: mods_codemod_scan reads it, no second read of the
+// file).
 static int code_state(ModInfo *m, const CodeMod *(*known)(const uint8_t sha256[32])) {
     m->code_state = MOD_CODE_NONE;
     if (!m->code) return MOD_CODE_NONE;
@@ -282,7 +285,7 @@ static int code_state(ModInfo *m, const CodeMod *(*known)(const uint8_t sha256[3
     }
     snprintf(m->code_name, sizeof m->code_name, "%s", cm->name);
     snprintf(m->code_game, sizeof m->code_game, "%s", cm->game_name);
-    m->code_state = mods_code_state(game_matches(cm), cm, os_alias_64k());
+    m->code_state = mods_code_state(game_matches(cm), cm, os_alias_64k(), settings_online());
     return m->code_state;
 }
 
@@ -376,6 +379,8 @@ static void scan_once(void) {
             else if (v[i].code_state == MOD_CODE_NEEDS_OS)
                 state = " (its code mod can't run on Windows: this build of it maps memory in a way only Linux supports - "
                         "use the recomp fork's build)";
+            else if (v[i].code_state == MOD_CODE_NEEDS_ONLINE)
+                state = " (its code mod needs Online multiplayer (SMOO-Plus) on - Mods > Online)";
             else if (v[i].code_state == MOD_CODE_UNKNOWN) state = " (its code mod isn't one this version knows: can't be used)";
             else if (v[i].code_state == MOD_CODE_OTHER) state = " (its code mod isn't a subsdk4: can't be used)";
             else if (v[i].code_blocked) state = " (another code mod is on: only one can run)";
@@ -389,8 +394,8 @@ static void scan_once(void) {
 }
 
 // The one code mod that runs at this start (runtime/codemod.h): its folder, the file, its hash and its name. The ones
-// that count are the code mods that run or would (ACTIVE, NEEDS_GAME, NEEDS_OS; on) - scan_once has marked all of them
-// code_blocked when more than one is on, and then none runs. The file was hashed once (scan_once: pick->sha256).
+// that count are the code mods that run or would (ACTIVE, NEEDS_GAME, NEEDS_OS, NEEDS_ONLINE; on) - scan_once has marked
+// all of them code_blocked when more than one is on, and then none runs. The file was hashed once (scan_once: pick->sha256).
 bool mods_codemod_scan(CodeModState *state) {
     scan_once();
     memset(state, 0, sizeof *state);
@@ -408,6 +413,11 @@ bool mods_codemod_scan(CodeModState *state) {
             on++;
             LOG("[mods] %s is on, and its code mod can't run on Windows (its memory mapping needs Linux; the recomp "
                 "fork's build of the same release can): the game code stays the vanilla library's\n", g_mods[i].name);
+        }
+        else if (g_mods[i].code_state == MOD_CODE_NEEDS_ONLINE) {
+            on++;
+            LOG("[mods] %s is on, and its code mod needs Online multiplayer (SMOO-Plus) on (Mods > Online): the game code "
+                "stays the vanilla library's\n", g_mods[i].name);
         }
     }
     if (on > 1) {  // (not with the other one on: one at a time, and only one runs; single_mod_rule says which)

@@ -201,10 +201,12 @@ typedef struct {
     int warmup;          // WARMUP_*: how long the start replays known pipelines (nvn/vulkan/exec.c vk_pipeline_prewarm)
     bool mute_unfocused; // no sound while the window isn't in front (services/audio.c)
     bool discord_presence; // the kingdom and time played on the player's Discord profile (runtime/discord.c)
-    bool online;         // the console has a network: nn::nifm says so, so the game's online features may run
-                         // (hle/nifm.c; its sockets and lookups go through services/bsd.c, services/sfdnsres.c).
-                         // Off by default: vanilla, as on a Switch with no connection. ODYSSEY_ONLINE=0/1 overrides
-                         // it (the menu's Mods tab: Online).
+    bool online;         // "Online multiplayer (SMOO-Plus)": the console has a network - nn::nifm says so, so the game's
+                         // online features may run (hle/nifm.c; its sockets and lookups go through services/bsd.c,
+                         // services/sfdnsres.c) - and a known code mod (SMOO-Plus) in mods/ runs (runtime/mods.h
+                         // MOD_CODE_NEEDS_ONLINE). Off by default: vanilla, as on a Switch with no connection and no
+                         // code mod, whatever is in mods/. ODYSSEY_ONLINE=0/1 overrides it (the menu's Mods tab:
+                         // Online).
     bool config_at_start;  // the configuration page before the game at every start (runtime/ui/setup.mm config_run)
     bool check_updates;  // look for a newer release at start (runtime/updater.c)
     char gpu[128];       // the graphics card by its Vulkan name, "" = automatic (nvn/vulkan/device.c; read at start;
@@ -280,7 +282,8 @@ void settings_save(void);
 bool settings_restore_switch(char *backup, size_t backup_size);
 // The console mode in effect this run (read once: a change applies at the next start; ODYSSEY_HANDHELD=1 / =0 overrides)
 bool settings_handheld(void);
-bool settings_online(void);  // the setting `online`, or ODYSSEY_ONLINE=0 / 1 (vanilla: false)
+bool settings_online(void);  // the setting `online` (Online multiplayer (SMOO-Plus): the network and the code mods), or
+                             // ODYSSEY_ONLINE=0 / 1 (vanilla: false)
 // The account nickname (services/acc.c; a code mod's server shows it): ODYSSEY_PLAYER_NAME, else the setting
 // `player_name`, else "Link"; at most 32 bytes of UTF-8 (a character is never split)
 const char *settings_player_name(void);

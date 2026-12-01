@@ -138,6 +138,30 @@ static bool mod_switched_off(const char *root, const char *top) {
     return off;
 }
 
+// Online multiplayer (SMOO-Plus) as the settings file has it, before settings_load (the reservation is made in main.c's
+// constructor, and an early settings_online would read the compiled default and keep it): ODYSSEY_ONLINE as
+// settings_online reads it, else settings.ini's "online"; missing: off, the default. With it off a code mod doesn't run,
+// so its aliases need none of the window.
+static bool online_on(const char *root) {
+    const char *env = getenv("ODYSSEY_ONLINE");
+    if (env && *env) return atoi(env) != 0;
+    char path[1100];
+    const char *file = getenv("ODYSSEY_SETTINGS");
+    if (file && *file) snprintf(path, sizeof path, "%s", file);
+    else snprintf(path, sizeof path, "%s/settings.ini", root);
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    bool on = false;
+    char line[600];
+    while (fgets(line, sizeof line, f)) {
+        char key[64], val[512];
+        if (sscanf(line, " %63[^= ] = %511[^\r\n]", key, val) != 2) continue;
+        if (!strcmp(key, "online")) on = atoi(val) != 0;
+    }
+    fclose(f);
+    return on;
+}
+
 // A file's sha256 (the mod's whole NSO), against the known mods, the game they were built for and this OS (codemod_runs_on:
 // on Windows a mod whose aliases aren't 64 KB-congruent can't run, so its plain window is the right one).
 static bool subsdk4_is_known(const char *path, uint64_t game_id) {
@@ -192,6 +216,7 @@ bool codemod_peek(void) {
         char mods[1100];
         snprintf(mods, sizeof mods, "%s/mods", roots[i]);
         if (!path_is_dir(mods)) continue;
+        if (!online_on(roots[i])) continue;  // (Online multiplayer (SMOO-Plus) off: no code mod runs, no aliases)
         uint64_t game_id;
         if (!main_build_id(roots[i], &game_id)) continue;
         if (mods_have_subsdk4(mods, "", 0, roots[i], game_id, NULL)) return true;

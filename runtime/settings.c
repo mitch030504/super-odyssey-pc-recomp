@@ -45,7 +45,7 @@ Settings g_settings = {
     .reverb = true,
     .movie_audio = true,
     .discord_presence = false,  // (off until the player turns it on - owner 2026-11-17)
-    .online = false,            // (vanilla: the network is never available until a player turns online on)
+    .online = false,            // (vanilla: no network and no code mod until a player turns Online multiplayer (SMOO-Plus) on)
     .show_fps = false,
     .overlay_size = 1, .overlay_opacity = 80,
     .overlay_corner = OVERLAY_BOTTOM_LEFT,  // (owner 2026-11-20: the performance overlay bottom left by default)
@@ -146,9 +146,10 @@ bool settings_game_dynres(void) {
     }
     return v;
 }
-// The console's network: the setting, or ODYSSEY_ONLINE=0 / 1 for one run (read once). Vanilla is off: nn::nifm says
-// the network is unavailable, so the game's online features carry on offline (hle/nifm.c). bsd:u, bsd:s and sfdnsres
-// are the socket and resolver services themselves and serve whatever the game asks them for, as on the console.
+// Online multiplayer (SMOO-Plus): the console's network - the setting, or ODYSSEY_ONLINE=0 / 1 for one run (read once).
+// Vanilla is off: nn::nifm says the network is unavailable, so the game's online features carry on offline
+// (hle/nifm.c). bsd:u, bsd:s and sfdnsres are the socket and resolver services themselves and serve whatever the game asks
+// them for, as on the console. It is also what lets a known code mod run (runtime/mods.c: MOD_CODE_NEEDS_ONLINE).
 bool settings_online(void) {
     static int v = -1;
     if (v < 0) {

@@ -26,7 +26,7 @@ bool download_https_file(const char *url, const char *path, uint64_t limit, Down
     return false;
 }
 const char *rt_data_root(void) { return g_root; }
-bool settings_online(void) { return false; }  // (the tests' Online is off: nothing may be fetched)
+bool settings_online(void) { return false; }  // (the tests' Online multiplayer (SMOO-Plus) is off: nothing may be fetched)
 
 static void test_array_form(void) {
     static const char json[] =
@@ -155,10 +155,10 @@ static void test_cache_and_online_off(void) {
     // the cache stays after the file is gone (a refresh failure keeps the last list)
     assert(remove(path) == 0);
     assert(smooit_list(s, SMOOIT_MAX_SERVERS) == 2);
-    // Online off: neither a direct refresh nor a menu-started one touches the network
+    // Online multiplayer (SMOO-Plus) off: neither a direct refresh nor a menu-started one touches the network
     char why[256];
     assert(!smooit_refresh(why, sizeof why));
-    assert(strstr(why, "Online is off") != NULL);
+    assert(strstr(why, "Online multiplayer (SMOO-Plus) is off") != NULL);
     assert(!smooit_refresh_force(why, sizeof why));
     assert(!smooit_refresh_start(false));
     assert(!smooit_refresh_busy());

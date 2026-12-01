@@ -1,8 +1,8 @@
 // Code mods: a mod's own code (exefs/subsdk4, a LibHakkun module) as a fourth guest module, "subsdk4", generated and
 // loaded like the game's own (docs/SMOO-PLUS-PORT.md). Only mods in a table of known ones run, each only with the game
-// version it was built for, and only one at a time (runtime/mods.c decides: each ModInfo's code_state). The hash of the
-// mod's file stands in for an NSO build id, which the mod's own is all zeros. main, subsdk0, subsdk4 and sdk: the game
-// library's four (runtime/gamelib.h GAMELIB_MAX_MODULES).
+// version it was built for, with Online multiplayer (SMOO-Plus) on, and only one at a time (runtime/mods.c decides: each
+// ModInfo's code_state). The hash of the mod's file stands in for an NSO build id, which the mod's own is all zeros. main,
+// subsdk0, subsdk4 and sdk: the game library's four (runtime/gamelib.h GAMELIB_MAX_MODULES).
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -30,7 +30,8 @@ bool codemod_runs_on(const CodeMod *cm, bool windows);
 
 // Could a known, switched-on code mod load this start - asked before the guest window is reserved (Windows: the window
 // has to be placeholders for the mod's RW aliases, and the reservation happens before codemod_scan). Reads files only:
-// a known subsdk4 for these game files in a folder the data root can be. False: the plain window, as without a mod.
+// a known subsdk4 for these game files in a folder the data root can be, with Online multiplayer (SMOO-Plus) on. False:
+// the plain window, as without a mod.
 bool codemod_peek(void);
 
 // ---- where subsdk4 is in memory
