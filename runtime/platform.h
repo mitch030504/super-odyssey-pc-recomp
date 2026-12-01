@@ -18,6 +18,17 @@ extern "C" {
 // ---- guest address space
 // Claim [lo, hi) for the guest at exactly that address, readable/writable (pages may be backed lazily).
 bool plat_reserve_guest(uint64_t lo, uint64_t hi);
+// The guest's whole address space, at start-up (runtime/main.c's constructor): the window [lo, hi) (rt.h
+// GUEST_RESERVE_LO..GUEST_HI) and, on macOS, the code mod's rtld slot below it - a reservation of its own there, because
+// macOS keeps the range directly below main's (rt.h RTLD_BASE becomes the base it got, 0 if there was no free place:
+// never fatal, the code mod simply doesn't run this boot). False: the window isn't free (main.c re-execs for a fresh
+// layout).
+bool plat_reserve_guest_space(uint64_t lo, uint64_t hi);
+#ifdef __APPLE__
+// The code mod's rtld slot (rt.h RTLD_BASE, 16 MB): the base platform/macos.c's reservation found below the game - 0 when
+// there was no free place this boot (the code mod doesn't run then). A constant on Linux and Windows.
+uint64_t rt_rtld_base(void);
+#endif
 // Make sure [addr, addr+size) inside the guest window is backed (before the OS itself writes there, e.g.
 // file reads); a no-op where the whole window is backed from the start.
 void plat_commit(uint64_t addr, uint64_t size);

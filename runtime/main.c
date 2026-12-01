@@ -72,8 +72,9 @@ static void rtld_init_main(Cpu *c) {
 
 // Claim the guest address range before anything else can map there. The host allocator places
 // regions at random addresses in the same window; on a collision, re-exec for a fresh layout.
+// (macOS also reserves the code mod's rtld slot below the window there, at a free place of its own: rt.h RTLD_BASE.)
 __attribute__((constructor(101))) static void reserve_guest_space(void) {
-    if (plat_reserve_guest(GUEST_RESERVE_LO, GUEST_HI)) return;
+    if (plat_reserve_guest_space(GUEST_RESERVE_LO, GUEST_HI)) return;
     const char *tries = getenv("ODYSSEY_REEXEC");
     int n = tries ? atoi(tries) : 0;
     if (n >= 20) {
@@ -174,6 +175,8 @@ static void teardown(void) {
     for (const ResetFn *p = start; p < stop; p++)
         if (*p) { (*p)(); n++; }
     kernel_reset();
+    // macOS: the code mod's rtld slot below the window keeps its reservation (the next boot's loader shares its image
+    // there again); the window's own pages come back zero.
     if (!plat_reset_guest(GUEST_LO, GUEST_HI)) FATAL("cannot reset guest memory\n");
     backend_guest_memory_reset();
     g_nmodules = 0;

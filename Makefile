@@ -517,11 +517,12 @@ test-win-alias: $(WIN_ALIAS_TEST)
 endif
 
 # The macOS runtime's own test: plain console program over the real memory code (no game, no SDL), printing ok/FAIL and
-# exiting non-zero on a FAIL - the guest window, plat_share, plat_alias at a page-congruent address, the refusal of one
-# that isn't, plat_unalias and the reboot's reset (runtime/platform/macos.c; tests/mac_alias_test.c). A macOS host only
+# exiting non-zero on a FAIL - the guest window and the code mod's rtld slot below it, plat_share, plat_alias at a
+# page-congruent address, the refusal of one that isn't, plat_unalias and the reboot's reset (runtime/platform/macos.c;
+# tests/mac_alias_test.c). A macOS host only
 # (Apple Silicon: 16 KB pages; Intel Macs: 4 KB).
 MAC_ALIAS_TEST := $(B)/mac_alias_test
-$(MAC_ALIAS_TEST): tests/mac_alias_test.c runtime/platform/macos.c runtime/platform.h
+$(MAC_ALIAS_TEST): tests/mac_alias_test.c runtime/platform/macos.c runtime/platform.h runtime/rt.h
 	@mkdir -p $(dir $@)
 	$(CC) -O1 -g -std=gnu11 -Wall -Wno-unused-function -Iruntime -Iruntime/nvn $(OSFLAGS) -o $@ tests/mac_alias_test.c \
 		runtime/platform/macos.c
