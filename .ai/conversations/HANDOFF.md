@@ -1,21 +1,36 @@
 # Agent Handoff
-Last updated: 2026-11-30 21:35 CET by claude (Claude Opus 5.5, Claude Code, orchestrating opencode via the MCP)
+Last updated: 2026-12-01 01:25 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
 
 ## Active Work
-- **SMOO-Plus SR-1.0.0 only** (branch `smoo-plus`, local commits only). The owner dropped Nextendo at ~21:00 and chose
-  "Remove it": 491d1be reverts the six Nextendo commits; docs/NEXTENDO.md is gone (its SMOO notes are in
-  docs/SMOO-PLUS-PORT.md "SR-1.0.0").
-  - Last session: [sessions/2026-11-30/213119-claude-nextendo-removed-smoo-sr.md](sessions/2026-11-30/213119-claude-nextendo-removed-smoo-sr.md)
-  - Owner's SMOO order: first-boot crash (done), checkpoint / coin sync (checkpoint done, coins not verified),
-    play-test polish (six-kingdom tour done), release readiness (W-L running).
-  - **Running at handoff: W-L** (opencode MCP run `mx3pprqp-84e156`, clone `~/sopr-wk/wl-gamebuild`, brief
-    `~/sopr-wk/briefs/wl-gamebuild.md`): the player's gamebuild (runtime/gamebuild.c) makes the code mod's library like
-    `make codemod`. Review every hunk (the brief lists the old draft's gaps), merge, then run the real build on a test
-    data root with SR on, then boot it.
+- **SMOO-Plus SR-1.0.0 on Linux and Windows** (branch `smoo-plus`; local commits, also pushed to the owner's fork
+  `mitch030504/super-odyssey-pc-recomp` branch `ci/smoo-plus` for CI builds - standing permission, never origin/main).
+  - Last session: [sessions/2026-11-30/230506-claude-smoo-windows-forks.md](sessions/2026-11-30/230506-claude-smoo-windows-forks.md)
+    (session 05161851 in aisw profile 3 hit the usage limit at 22:32 CET; resumed in profile 4 at 23:00).
+  - Windows under Proton-GE: vanilla and the SR mod's library build there with `ODYSSEY_CC=<llvm-mingw UCRT clang>`
+    (bundled zig can't run under Wine: NtLockFile); the app boots but runs at 2-3 FPS (upstream v1.0.8 the same: Wine,
+    not this branch). Official SMOO-Plus builds crashed on Windows (svc 0x74 alias) -> refused cleanly since e4d03f2.
+  - **SMOO-Plus works on Windows (under Proton) and cross-plays with Linux**: the fork build "SMOO-Plus SR-1.0.0
+    (recomp fork)" (fe0c76d5, 01f9531) needed 45d63c1 (packaged generators lacked the HLE_FUNC list) and b81f58d (fs never
+    closed guest files' host fds). Verified with CI zip of b81f58d: NVN, connect, Cap Kingdom, settings.byml rewrite,
+    Windows + Linux clients see each other (screenshot: "SrWin connected", "2P Speedrun"). Official SR-1.0.0 on
+    Windows: refused cleanly (e4d03f2). Test roots: `~/sopr-test-win/root` (Windows, fork mod; official one in
+    `~/sopr-test-win/mods-aside`), `~/sopr-test-srf` (Linux fork; app `~/sopr-test-141/build-ws`).
+  - Nothing running at handoff (no workers, no background jobs).
   - The checkout has an untracked `extracted -> ~/sopr-test-100/extracted` symlink (needed by `make codemod`/gen);
     it is NOT git-ignored: never `git add -A` in the checkout while it is there (or delete it).
 
 ## Recent Completions
+- [2026-12-01 claude/opencode W-S] b81f58d fs closes IFile/IDirectory host handles (Windows DeleteFile abort) #bugfix
+- [2026-12-01 claude] SMOO-Plus fork build runs on Windows under Proton; Windows + Linux cross-play; official refused #test
+- [2026-12-01 claude/opencode W-R] 45d63c1 packages ship gamelib-src/hle_funcs.txt; gen.py --hle-funcs, fails loudly #bugfix
+- [2026-11-30 claude/opencode W-Q] e4d03f2 Windows refuses official SMOO-Plus builds (MOD_CODE_NEEDS_OS) instead of crashing #bugfix
+- [2026-11-30 claude/opencode W-N] 01f9531 our fork's SR-1.0.0 build is a known code mod (manifest, table, sha-keyed wrapper) #feature
+- [2026-11-30 claude] Proton-GE: Windows game-code build via llvm-mingw, boot tests, zig/Wine root cause, speed baseline #test
+- [2026-11-30 claude] ad86b14/eae4a78 docs + packages ship data/mods/smoo-plus/*.json #docs
+- [2026-11-30 claude/opencode W-M] f9fa948 Windows code mods: placeholders, section views, RW aliases #feature
+- [2026-11-30 claude/opencode W-L] cf30f3f players' gamebuild makes the code mod's library #feature
+- [2026-11-30 claude] e447376 sfdnsres hostent byte order (smoo.it by name); ab169e2 Windows ws2_32 #bugfix
+- [2026-11-30 claude] forks: mitch030504/SMOO-Plus sr-1.0.0-recomp, LibHakkun recomp-win-alias, recomp ci/smoo-plus #deploy
 - [2026-11-30 claude] be74558 SR kingdom tour (6 kingdoms, connected, no crash); 1.4.1 input gap = zsh `:A` #test
 - [2026-11-30 claude] 1c63196 checkpoint sync verified (`tools/smoo/sync_test.sh`, `tools/smoo/modlog.py`) #test
 - [2026-11-30 claude] 626bec2 SR first boot without a save fixed (gen.py rel wrapper + runtime/hle/smoo_fixes.c) #bugfix
@@ -35,12 +50,19 @@ Last updated: 2026-11-30 21:35 CET by claude (Claude Opus 5.5, Claude Code, orch
 - [2026-11-30 claude] SMOO-Plus 0.6.0-pre port, two clients, menu, make codemod (625047c..c8082b4) #feature
 
 ## Pending Decisions
-- smoo.it: ask the owner before any live session.
-- Release scope (owner): Windows / macOS code mods need alias mappings (Linux only today); cross-play with
-  Ryujinx / Switch is the owner's test.
+- smoo.it live tests: allowed (owner, 2026-11-30 21:41).
+- Owner: should the shipped Windows build work under Wine/Proton (compile with `zig clang` + zig cc's flags instead of
+  `zig cc`, or fall back to that when zig's cache lock fails)? Real Windows is unaffected.
+- macOS code mods: still off.
+- Follow-up (small): `tools/hle_funcs.py` is not in the Makefile's GAMELIB_SRCS, and the mod library id doesn't
+  include the HLE_FUNC list - a runtime change that adds an HLE_FUNC wouldn't rebuild players' mod libraries. Cross-play with Ryujinx / Switch is the owner's test.
 
 ## Key Context
 - Read `docs/AI-HANDOFF.md` first (rules: no push/publish, never the owner's install/saves). **Owner has no Steam Deck.**
+- **GitHub (owner's standing permission):** push only to the fork's `ci/**` branches
+  (`git -c credential.helper= -c credential.helper='!gh auth git-credential' push -q fork smoo-plus:refs/heads/ci/smoo-plus`);
+  download CI zips with `TMPDIR=~/sopr-test-win/tmpdl gh run download <id> -R mitch030504/super-odyssey-pc-recomp -n windows-zip`
+  (`/tmp` is a shared 24 GB tmpfs and fills up).
 - **Claude orchestrates opencode through the opencode MCP** (owner, 2026-11-30: not `opencode run` in Bash):
   `mcp__opencode__delegate_task` with `cwd` = the clone, model `opencode-go/deepseek-v4.1-flash#max`, then a Monitor
   on the run's `events` command / `wait_any`, `get_run`. Briefs in `~/sopr-wk/briefs/`, one remote-less clone per worker (`git clone <checkout>` then

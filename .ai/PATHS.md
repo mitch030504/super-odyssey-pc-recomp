@@ -12,14 +12,19 @@
   code mod's own code, wrapped by gen.py: SR-1.0.0's first-boot NULL)
 - `runtime/nvn/` — NVN emulation (`cmdbuf.c`, `objects.c`), `vulkan/` backend (`exec.c`, `device.c`), `maxwell/` shader translator
 - `runtime/ui/` — ImGui menus (`menu.mm`, `option_rows.mm`, `osk.mm`, `setup.mm`), translations `lang/`
-- Code mods: `runtime/codemod.c/.h` (known-mod table, ids), `codemod_sites.c` (live sites), `rtld.c` (LibHakkun's OS edges),
-  `codemod_modules.c`, `gamelib_codemod.h`
+- Code mods: `runtime/codemod.c/.h` (known-mod table, ids, `alias64k` / `codemod_runs_on`: which run on Windows),
+  `codemod_sites.c` (live sites), `rtld.c` (LibHakkun's OS edges), `codemod_modules.c`, `gamelib_codemod.h`,
+  `platform/windows_mem.c` (Windows guest window: placeholders, section views, RW aliases; `make test-win-alias`)
 - `runtime/platform/` — `linux.c`, `windows.c`, `macos.c` (incl. shared/alias mappings on Linux)
 - `tools/` — `gen.py`, `lifter.py`, `analyze.py`, `nso.py` (the recompiler), `mod_sites.py` (code-mod manifests),
   `codemod_base.py`, `codemod_hash.py`, `codemod_hash_manifest.py`, `gamelib_entry.c`, `deck_dev.sh`, `release.sh`;
   `odyssey_patches.py` (per-build patches, HLE and wrappers; `ORIGINAL_WRAPPERS_REL_BY_BUILD` for a code mod's module)
 - `tools/smoo/` — `sync_test.sh` (two SR clients, checkpoint sync), `modlog.py` (the mod's own log, port 3080)
-- `data/mods/smoo-plus/0.6.0-pre.json`, `SR-1.0.0.json` — SMOO-Plus live-site manifests
+- `data/mods/smoo-plus/0.6.0-pre.json`, `SR-1.0.0.json`, `SR-1.0.0-recomp.json` (our fork's build) — SMOO-Plus manifests
+- `tools/hle_funcs.py` — the runtime's HLE_FUNC names (packages ship `gamelib-src/hle_funcs.txt`, gen.py `--hle-funcs`);
+  `tools/test_hle_funcs.py` (`make test-hle-funcs`)
+- Windows under Proton (outside the repo): `~/sopr-test-win/run.sh <app dir>`, CI zips in `~/sopr-test-win/app*`,
+  llvm-mingw UCRT clang in `~/sopr-test-win/llvm-mingw-ucrt` (ODYSSEY_CC: bundled zig can't run under Wine)
 - `third_party/` — imgui and other vendored libraries
 
 ## Configuration

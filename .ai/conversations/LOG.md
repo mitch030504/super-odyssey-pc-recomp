@@ -32,3 +32,22 @@ six-kingdom tour OK (be74558); 1.4.1 input gap was zsh `:A`. W-L (gamebuild of t
 **Files:** sessions/2026-11-30/213119-claude-nextendo-removed-smoo-sr.md, decisions/2026-11-30-nextendo-dropped.md
 **Next:** review/merge W-L, real player-build test; regional coins; Windows/macOS code mods.
 ---
+
+## 2026-11-30 23:00-00:00 CET — claude (Claude Opus 5.5, aisw profile 4; resumed session 05161851 of profile 3) #feature #bugfix #test #docs #deploy
+**Task:** continue SMOO-Plus Windows work after the usage limit (owner: "continue what this session was doing").
+**Outcome:** recovered W-P's zig/Wine root cause (NtLockFile STATUS_NOT_IMPLEMENTED) from its log; Windows game code
+built under Proton with llvm-mingw clang (ODYSSEY_CC); vanilla boots but 2-3 FPS (upstream v1.0.8 the same: Wine);
+official SR-1.0.0 crashed on Windows (svc 0x74 alias) -> W-Q e4d03f2 refuses it cleanly; W-N (fork build as known mod)
+merged 01f9531 and pushed to the fork's ci/smoo-plus; Linux CI job failed on an AppImage-runtime download (rerun).
+**Files:** sessions/2026-11-30/230506-claude-smoo-windows-forks.md
+**Next:** fork build boot under Proton (aliases, connect); push e4d03f2 + docs to CI; owner: zig under Wine.
+---
+
+## 2026-12-01 01:25 CET — claude (Claude Opus 5.5, aisw profile 4) #bugfix #test #docs
+**Task:** continue SMOO-Plus on Windows (Proton-GE) after the fork build's first Windows boot.
+**Outcome:** fork build aborted in NVN on Windows -> packaged generators had no HLE_FUNC list (all packages; W-R
+45d63c1); then DeleteFile abort -> fs never closed guest files (upstream bug; W-S b81f58d). With CI zip of b81f58d:
+SMOO-Plus fork plays on Windows, Windows + Linux clients see each other on one server; official SR refused cleanly.
+**Files:** sessions/2026-11-30/230506-claude-smoo-windows-forks.md; docs 02ecbe2
+**Next:** GAMELIB_SRCS + hle_funcs; owner: zig under Wine; live smoo.it with a Windows client.
+---

@@ -19,8 +19,20 @@ release readiness.
 | Checkpoint sync between two SR clients | done 1c63196 (`tools/smoo/sync_test.sh`) | claude | 2026-11-30 |
 | Regional-coin sync | not verified (no coin collected at map positions) | — | — |
 | Play-test: six-kingdom tour, SR connected | done be74558 (no crash) | claude | 2026-11-30 |
-| Release: player's gamebuild makes the mod's library (W-L) | running at handoff | W-L (opencode MCP) | 2026-11-30 |
-| Release: Windows / macOS code mods (alias mappings) | pending | — | — |
+| Release: player's gamebuild makes the mod's library (W-L) | done cf30f3f | W-L + claude | 2026-11-30 |
+| smoo.it by name (DNS byte order) | done e447376, live on piplup.smoo.it | claude | 2026-11-30 |
+| Forks: SMOO-Plus sr-1.0.0-recomp, LibHakkun recomp-win-alias, recomp ci/smoo-plus CI | done | claude | 2026-11-30 |
+| Fork build as a known code mod (W-N) | done 01f9531 | W-N + claude | 2026-11-30 |
+| Windows code mods: placeholders + section views (W-M) | done f9fa948 | W-M + claude | 2026-11-30 |
+| Windows: official SMOO builds refused, not crashing (W-Q) | done e4d03f2 | W-Q + claude | 2026-11-30 |
+| Windows under Proton-GE: build (llvm-mingw), vanilla boot, official-SR crash found | done (2-3 FPS = Wine, upstream same) | claude | 2026-11-30 |
+| Packaged builds: code mod's sdk HLE bodies (W-R) | done 45d63c1; verified under Proton | W-R + claude | 2026-12-01 |
+| fs: close guest files' host handles (W-S) | done b81f58d | W-S + claude | 2026-12-01 |
+| Windows: SMOO fork build plays under Proton (NVN, connect, Cap Kingdom, settings rewrite) | done (CI zip of b81f58d) | claude | 2026-12-01 |
+| Windows + Linux SMOO clients on one server | done (local server; see each other) | claude | 2026-12-01 |
+| GAMELIB_SRCS lacks tools/hle_funcs.py; mod lib id lacks the HLE_FUNC list | pending (small) | — | — |
+| Release: macOS code mods | pending (off) | — | — |
+| Shipped zig under Wine/Proton (NtLockFile) | owner decision | — | — |
 | Cross-play with Ryujinx / Switch on one server | pending (owner) | — | — |
 
 ## Blockers
