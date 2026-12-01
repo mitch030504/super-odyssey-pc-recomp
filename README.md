@@ -11,7 +11,7 @@
 
 ## This fork: SMOO
 
-**Super Odyssey PC Recomp SMOO** (version **1.1.0.1**) is this fork's own app: upstream's **Super Odyssey PC Recomp
+**Super Odyssey PC Recomp SMOO** (version **1.1.0.2**) is this fork's own app: upstream's **Super Odyssey PC Recomp
 1.1.0** plus **SMOO-Plus SR-1.0.0**, online co-op for *Super Mario Odyssey*. It has its own name, its own data folder and
 its own updates ([Releases](https://github.com/mitch030504/super-odyssey-pc-recomp/releases)), so it never reads, moves
 or deletes an upstream install's data - both can sit on the same PC.
@@ -22,13 +22,16 @@ or deletes an upstream install's data - both can sit on the same PC.
   built by the mod's own CI. The app knows that build and runs it as the game's fourth
   module.
 - **Installing it**: **Mods > Open mods folder** in the app, unzip the release there (it holds one folder,
-  `SMOO-Plus-SR-recomp`, with `exefs/subsdk4` and `romfs/`), then switch it on in **Mods**. It needs game version
-  **1.0.0**.
+  `SMOO-Plus-SR-recomp`, with `exefs/subsdk4` and `romfs/`), switch it on in **Mods**, and turn on **Mods > Online >
+  Online multiplayer (SMOO-Plus)** - off by default: it gives the game the network and runs the mod's code. It needs
+  game version **1.0.0**.
 - **Servers**: **Mods > Online** lists the public smoo.it servers (a host and port can be typed in too), with **Player
   name** beside it.
-- **Windows and Linux**: the Windows zip and the Linux AppImage. Windows has been played under Proton; the
-  Windows-specific runtime parts are tested natively on Windows in CI, a full play-test on a Windows PC is still to come. The game code and
-  the mod's code are built on your PC from your own game files, as described below.
+- **Windows, Linux and macOS**: the Windows zip, the Linux AppImage and the macOS DMG (Apple Silicon). Windows has
+  been played under Proton; the Windows-specific runtime parts are tested natively on Windows in CI, a full play-test on
+  a Windows PC is still to come. macOS: the mod's memory code is tested natively on GitHub's Apple Silicon machines in
+  CI, but SMOO-Plus hasn't been played on a Mac yet - reports welcome. The game code and the mod's code are built on
+  your PC from your own game files, as described below.
 
 The rest of this README is upstream's. Upstream: [Simon3Sarkis/super-odyssey-pc-recomp](https://github.com/Simon3Sarkis/super-odyssey-pc-recomp).
 The fork's SMOO-Plus work, its status and how it was ported: [docs/SMOO-PLUS-PORT.md](docs/SMOO-PLUS-PORT.md).
