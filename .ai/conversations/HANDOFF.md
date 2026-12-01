@@ -11,7 +11,9 @@ Last updated: 2026-12-01 08:00 CET by claude (Claude Opus 5.5, Claude Code, aisw
     "Restart game" with the mod on both (was: hang, Linux crash - vanilla too -, mod not back), server drop/reconnect,
     Windows kingdom tour, Windows + Linux cross-play across a Windows restart, live smoo.it (piplup.smoo.it:1028) with a
     Windows and a Linux client. Details: docs/SMOO-PLUS-PORT.md "Restart game, the players' build on both systems".
-  - Not verified: regional-coin sync, real Windows hardware (Proton only), macOS code mods (off).
+  - Also verified: regional-coin sync Linux -> Windows (Cascade); the Windows-specific runtime parts natively on real
+    Windows in CI (`make test-win-native`, CI run 46597936125). Not verified: the whole game with a GPU on real Windows
+    hardware (Proton only), macOS code mods (off).
   - Test roots: Linux `~/sopr-test-srf` (app `~/sopr-test-141/build-ws`, libraries for GAMELIB_ID a2bcc5d4444c7f68),
     `~/sopr-test-lin/root` (AppImage of b81f58d; old id now); Windows `~/sopr-test-win/root2` (player-built by the CI
     zip of 6f70308 = `~/sopr-test-win/app8`), `~/sopr-test-win/root` (llvm-mingw-built, CI zip of 0f74aa3 = app6).
@@ -21,6 +23,7 @@ Last updated: 2026-12-01 08:00 CET by claude (Claude Opus 5.5, Claude Code, aisw
     it is NOT git-ignored: never `git add -A` in the checkout while it is there (or delete it).
 
 ## Recent Completions
+- [2026-12-01 claude/opencode W-AB] b8c94d0 make test-win-native runs on real Windows in CI (aliases, bsd reboot, fs delete, Wine detection); regional-coin sync verified #test
 - [2026-12-01 claude] Windows + Linux cross-play across a restart; live smoo.it with Windows + Linux clients; docs #test
 - [2026-12-01 claude/opencode W-Z] 6f70308 slim zig ships every header gen.py can emit (mod library: stdio.h) #bugfix
 - [2026-12-01 claude/opencode W-Y/W-AA] e700a03 mod runs again after Restart game (host data reset); 47c6b15 overrides #bugfix

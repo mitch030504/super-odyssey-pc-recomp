@@ -62,3 +62,10 @@ Windows + a Linux client.
 **Files:** sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md; commits a5f0126..47c6b15; docs SMOO-PLUS-PORT.md
 **Next:** regional-coin sync (unverified), real Windows hardware, owner's merge/release decision.
 ---
+## 2026-12-01 08:40 CET - claude (Opus 5.5, profile 4) - regional-coin sync + real-Windows CI tests
+Regional-coin sync verified Linux -> Windows (Cascade, packets + event log). W-AB b8c94d0: `make test-win-native` runs
+the Windows-specific runtime tests natively in CI (real windows-2022): all pass (aliases 27, bsd reboot 7, fs 42, Wine
+detection off). CI 46597936125 green.
+**Files:** sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md; docs SMOO-PLUS-PORT.md
+**Next:** whole game on real Windows hardware (owner's machine), owner's merge/release decision.
+---

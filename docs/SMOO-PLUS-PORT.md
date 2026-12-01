@@ -357,5 +357,10 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   Kingdom. A's mod log: "Sending packet: Regional Coin Collection" x2; B's: "Received packet ... Type: 13 ... Regional
   Coin Collection" x2, and B's screen shows "CoinLin got ... Cascade Kingdom regional coins". (Cap Kingdom's scenario 1
   has no purple coins: why the earlier try there found none.)
-- *Not verified:* macOS code mods (off); the full game on real Windows hardware (Proton only - the Windows-specific
-  runtime parts run natively on the CI's Windows runner: `make test-win-native`).
+- *Real Windows (CI run 46597936125, windows-2022, ff1d915):* `make test-win-native` natively - the guest window's
+  placeholders / RW aliases / reboot reset 27/27; a blocked Recv and Accept woken by the reboot's stop in 160 ms
+  (Winsock); fsp-srv: DeleteFile while the file is open -> 0xe02 (TargetLocked), after the guest's close and after a
+  reboot -> 0, folders too (42/42); `wine_get_version` absent (the setup uses `zig cc`). tools/zig_slim.sh built the
+  slim zig there with 35 headers (stdio.h included) and its end check compiled them.
+- *Not verified:* macOS code mods (off); the whole game with a GPU on real Windows hardware (none here: the game ran
+  under Proton, the Windows-specific runtime parts natively on the CI's Windows machine).

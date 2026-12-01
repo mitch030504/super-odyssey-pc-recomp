@@ -67,6 +67,14 @@ changes, test libraries rebuild) · 0f74aa3 reboot shuts host sockets as unwindi
 - CI: 0f74aa3 46567890701, 575f56e 46570993153, 6f70308 46590300034 green; 47c6b15 46594384249 (final).
 - Docs: SMOO-PLUS-PORT.md "Restart game, the players' build on both systems, live smoo.it (2026-12-01)".
 
+## After the stop hook (08:00-08:40)
+- Regional-coin sync (scratch coin_sync.sh): A Linux in Cascade placed on CoinCollect positions from the stage map
+  (scratch copy of session 468ca955's stagefind.py), B Windows in Cap: "Sending packet: Regional Coin Collection" x2 ->
+  B "Received ... Type: 13" x2, B's screen "CoinLin got ... Cascade Kingdom regional coins".
+- W-AB b8c94d0: `make test-win-native` (win_alias / win_bsd_reboot / win_fs / win_wine tests) in the CI windows job;
+  CI 46597936125 on real Windows: 27 + 7 + 42 + 1 checks pass (DeleteFile while open 0xe02, after close/reboot 0;
+  Recv/Accept woken in 160 ms; wine_get_version absent). zig_slim there: 35 headers incl. stdio.h.
+
 ## Next
-- Not verified: regional-coin sync; real Windows hardware; macOS code mods (off).
+- Not verified: the whole game with a GPU on real Windows hardware; macOS code mods (off).
 - Owner: merge/release decisions (nothing pushed beyond the fork's ci/smoo-plus).
