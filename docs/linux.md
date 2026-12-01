@@ -1,4 +1,4 @@
-# Super Odyssey PC Recomp on Linux and Steam Deck (experimental)
+# Super Odyssey PC Recomp SMOO on Linux and Steam Deck (experimental)
 
 > **Experimental.** The Linux and Steam Deck version is new and much less tested than the Windows one: expect rough
 > edges, and please report what you find (see the end of this page).
@@ -13,8 +13,8 @@ space, and the extracted **`exefs`** and **`romfs`** folders of your own copy of
 
 ## Installing
 
-    chmod +x Super.Odyssey.PC.Recomp-<version>-linux-x86_64.AppImage
-    ./Super.Odyssey.PC.Recomp-<version>-linux-x86_64.AppImage
+    chmod +x Super.Odyssey.PC.Recomp.SMOO-<version>-linux-x86_64.AppImage
+    ./Super.Odyssey.PC.Recomp.SMOO-<version>-linux-x86_64.AppImage
 
 The installer asks for the folder that holds your game's extracted `exefs` and `romfs` folders, and where to install.
 Then it builds the game code for your PC (about 20-25 minutes on a Steam Deck, less on a desktop) and compiles every
@@ -31,7 +31,7 @@ Do the install once in **Desktop Mode** (the file pickers need it), then play fr
    (Properties > Permissions > *Is executable*, or `chmod +x` in Konsole).
 2. Start it. At **Install the game to**, choose a folder on the SD card: the game data, the compiled shaders and your
    saves go there, nothing big stays on the internal drive. The choice is remembered in
-   `~/.config/super-odyssey-pc-recomp/data-folder.txt`.
+   `~/.config/super-odyssey-pc-recomp-smoo/data-folder.txt`.
 3. Close Steam, then press **Add to Steam** on the installer's completion screen
    (also available in **F1 > Updates**). Start Steam again and play from Gaming
    Mode. The shortcut remembers both the AppImage and the selected data folder.
@@ -59,15 +59,15 @@ with gameplay kept at full speed. It uses noticeably more power than 60 FPS.
 
 ## Where things are
 
-The install folder you chose (default `~/.local/share/super-odyssey-pc-recomp`, or `$XDG_DATA_HOME/...`):
+The install folder you chose (default `~/.local/share/super-odyssey-pc-recomp-smoo`, or `$XDG_DATA_HOME/...`):
 
 - `extracted/` - your game data and the game code built from it
 - `save/` - your saves, `cache/` - compiled shaders, `settings.ini` - settings
 
-The log, `SuperOdysseyRecomp.log`, is always in `~/.local/share/super-odyssey-pc-recomp` (on the internal drive,
+The log, `SuperOdysseyRecomp.log`, is always in `~/.local/share/super-odyssey-pc-recomp-smoo` (on the internal drive,
 wherever the game is installed); started from a terminal, it prints there instead. Started from RecompLauncher, it
 is in the launcher's data folder with the rest of the game's files (unless the game was already set up in
-`~/.local/share/super-odyssey-pc-recomp` before: then it stays there).
+`~/.local/share/super-odyssey-pc-recomp-smoo` before: then it stays there).
 
 `ODYSSEY_DATA_ROOT=<dir>` uses another folder for one start.
 

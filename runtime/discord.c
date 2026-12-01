@@ -1,4 +1,4 @@
-// Discord Rich Presence: "Playing Super Odyssey PC Recomp", the kingdom Mario is in and the time played, on the
+// Discord Rich Presence: "Playing Super Odyssey PC Recomp SMOO", the kingdom Mario is in and the time played, on the
 // player's Discord profile (issue #76). No SDK: the Discord client listens on a local pipe / socket (discord-ipc-0..9)
 // for frames of two little-endian 32-bit words (opcode, length) and a JSON body: opcode 0 the handshake
 // ({"v":1,"client_id":...}), opcode 1 commands (SET_ACTIVITY), opcode 2 a close (e.g. an unknown client id).
@@ -25,12 +25,15 @@
 #endif
 
 #include "discord.h"
+#include "paths.h"
 #include "platform.h"
 #include "rt.h"
 #include "settings.h"
 #include "ui/i18n.h"
 
-#define DISCORD_CLIENT_ID "1572040778073505872"  // the "Super Odyssey PC Recomp" application on discord.com/developers
+// No application id: upstream's would show this fork as upstream's app in Discord. A Discord application of the fork's
+// own can be registered on discord.com/developers and set here; ODYSSEY_DISCORD_ID=<id> uses one without a rebuild.
+#define DISCORD_CLIENT_ID ""
 
 // ---- the stage -> kingdom table (the game's internal stage names: <Kingdom>World<Part>Stage)
 static const struct { const char *prefix, *name; } k_kingdoms[] = {
@@ -246,7 +249,7 @@ static bool send_activity(const char *details, uint64_t start_unix, unsigned non
     json_text(d, sizeof d, details);
     snprintf(json, sizeof json,
              "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"%u\",\"args\":{\"pid\":%lu,\"activity\":{\"details\":\"%s\","
-             "\"timestamps\":{\"start\":%llu},\"assets\":{\"large_image\":\"logo\",\"large_text\":\"Super Odyssey PC Recomp\"}}}}",
+             "\"timestamps\":{\"start\":%llu},\"assets\":{\"large_image\":\"logo\",\"large_text\":\"" RT_APP_NAME "\"}}}}",
              nonce, my_pid(), d, (unsigned long long)start_unix);
     if (!send_frame(1, json)) return false;
     char reply[512];
@@ -304,6 +307,10 @@ static void start_once(void) {
     const char *e = getenv("ODYSSEY_DISCORD");
     if (e && *e && !atoi(e)) {
         LOG("[discord] off (ODYSSEY_DISCORD=0)\n");
+        return;
+    }
+    if (!*client_id()) {
+        LOG("[discord] off: this fork has no Discord application id (ODYSSEY_DISCORD_ID=<id> sets one)\n");
         return;
     }
     pthread_t t;

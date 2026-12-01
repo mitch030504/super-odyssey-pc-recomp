@@ -1,15 +1,40 @@
 <p align="center"><img src="docs/banner.svg" alt="Super Odyssey PC Recomp" width="100%"></p>
 
 <p align="center">
-  <a href="https://github.com/Simon3Sarkis/super-odyssey-pc-recomp/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/mitch030504/super-odyssey-pc-recomp/releases/latest"><b>Download</b></a> ·
   <a href="#install">Get started</a> ·
   <a href="docs/STATUS.md">Status</a> ·
   <a href="#known-issues">Known issues</a> ·
   <a href="docs/ENGINEERING-NOTES.md">Engineering notes</a> ·
-  <a href="https://github.com/Simon3Sarkis/super-odyssey-pc-recomp/issues">Issues</a>
+  <a href="https://github.com/mitch030504/super-odyssey-pc-recomp/issues">Issues</a>
 </p>
 
-<p align="center"><a href="https://recomplauncher.com/game/super-odyssey-pc-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a></p>
+## This fork: SMOO
+
+**Super Odyssey PC Recomp SMOO** (version **1.2.0.1**) is this fork's own app: upstream's **Super Odyssey PC Recomp
+1.2.0** plus **SMOO-Plus SR-1.0.0**, online co-op for *Super Mario Odyssey*. It has its own name, its own data folder and
+its own updates ([Releases](https://github.com/mitch030504/super-odyssey-pc-recomp/releases)), so it never reads, moves
+or deletes an upstream install's data - both can sit on the same PC.
+
+- **The mod** is the recomp fork build of SMOO-Plus, release
+  [`sr-1.0.0-recomp.1`](https://github.com/mitch030504/SMOO-Plus/releases/tag/sr-1.0.0-recomp.1): SMOO-Plus SR-1.0.0
+  with the first-boot crash fixed and LibHakkun's memory aliases at 64 KB-aligned addresses (needed on Windows),
+  built by the mod's own CI. The app knows that build and runs it as the game's fourth
+  module.
+- **Installing it**: **Mods > Open mods folder** in the app, unzip the release there (it holds one folder,
+  `SMOO-Plus-SR-recomp`, with `exefs/subsdk4` and `romfs/`), switch it on in **Mods**, and turn on **Mods > Online >
+  Online multiplayer (SMOO-Plus)** - off by default: it gives the game the network and runs the mod's code. It needs
+  game version **1.0.0**.
+- **Servers**: **Mods > Online** lists the public smoo.it servers (a host and port can be typed in too), with **Player
+  name** beside it.
+- **Windows, Linux and macOS**: the Windows zip, the Linux AppImage and the macOS DMG (Apple Silicon). Windows has
+  been played under Proton; the Windows-specific runtime parts are tested natively on Windows in CI, a full play-test on
+  a Windows PC is still to come. macOS: the mod's memory code is tested natively on GitHub's Apple Silicon machines in
+  CI, but SMOO-Plus hasn't been played on a Mac yet - reports welcome. The game code and the mod's code are built on
+  your PC from your own game files, as described below.
+
+The rest of this README is upstream's. Upstream: [Simon3Sarkis/super-odyssey-pc-recomp](https://github.com/Simon3Sarkis/super-odyssey-pc-recomp).
+The fork's SMOO-Plus work, its status and how it was ported: [docs/SMOO-PLUS-PORT.md](docs/SMOO-PLUS-PORT.md).
 
 **Super Odyssey PC Recomp** is a native PC port of *Super Mario Odyssey* (Nintendo Switch, versions 1.0.0 and 1.4.1)
 for Windows, Linux and the Steam Deck, made by static recompilation and built on your PC from your own copy of the

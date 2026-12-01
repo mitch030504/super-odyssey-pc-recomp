@@ -44,8 +44,12 @@ SEEDDATA=${SEEDDATA:-$TESTDATA}
 DECK=${DECK:-}
 FULL=${FULL:-0}
 WITH_DECK=${WITH_DECK:-$FULL}
-REPO=Simon3Sarkis/super-odyssey-pc-recomp
-PROBE=Simon3Sarkis/sopr-catalog-probe
+REPO=mitch030504/super-odyssey-pc-recomp  # this fork's own releases: its updates come from here, never upstream's
+# PROBE: the AppImage catalog's private test repository (probe.yml launches a download and checks that its window shows).
+# It is upstream's, and this fork has none - leave it empty (the probe steps are skipped; the Windows play in step 3 still
+# covers the Windows zip) or set PROBE=<owner/repo> in tools/release.local.sh to run a probe of the fork's own. Do not
+# create one for it.
+PROBE=${PROBE:-}
 BRANCH=ci/release-$VERSION
 WORK=$(cygpath -m "$(mktemp -d)")  # (C:/... form: gh and the other Windows programs get it as is)
 SSH="/c/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes -o ConnectTimeout=10"
@@ -85,7 +89,7 @@ sed -i "s/VALUE \"FileVersion\", \".*\"/VALUE \"FileVersion\", \"$VERSION\"/;
         s/VALUE \"ProductVersion\", \".*\"/VALUE \"ProductVersion\", \"$VERSION\"/" runtime/platform/windows.rc runtime/platform/configure.rc
 # (recomplauncher.json has no version of its own: RecompLauncher ignores prepare.version - "every new release of your
 # game builds again by itself", its Developer tab - so nothing there is bumped)
-git diff --quiet || git commit -qam "Super Odyssey PC Recomp $VERSION"  # (a rerun: already bumped)
+git diff --quiet || git commit -qam "Super Odyssey PC Recomp SMOO $VERSION"  # (a rerun: already bumped)
 SHA=$(git rev-parse HEAD)
 
 say "2/7  GitHub builds both packages ($BRANCH)"
@@ -102,14 +106,18 @@ ZIP=$(ls "$WORK"/windows-zip/*-"$VERSION"-windows.zip)
 APP=$(ls "$WORK"/linux-appimage/*-"$VERSION"-linux-x86_64.AppImage)
 echo "built: $(basename "$ZIP"), $(basename "$APP")"
 # (the catalog probe of step 5 runs on GitHub meanwhile: its result is waited for there)
-gh release delete staging --repo "$PROBE" -y --cleanup-tag 2>/dev/null || true
-gh release create staging --repo "$PROBE" --prerelease --title staging --notes "release.sh staging build, not a release" "$APP" >/dev/null
-probe_start "https://github.com/$PROBE/releases/download/staging/$(basename "$APP" | tr ' ' '.')" ||
-    { echo "the catalog probe didn't start - not releasing"; exit 1; }
+if [ -n "$PROBE" ]; then
+    gh release delete staging --repo "$PROBE" -y --cleanup-tag 2>/dev/null || true
+    gh release create staging --repo "$PROBE" --prerelease --title staging --notes "release.sh staging build, not a release" "$APP" >/dev/null
+    probe_start "https://github.com/$PROBE/releases/download/staging/$(basename "$APP" | tr ' ' '.')" ||
+        { echo "the catalog probe didn't start - not releasing"; exit 1; }
+else
+    echo "no catalog probe (PROBE empty): the AppImage is published after the Windows play only"
+fi
 
 say "3/7  Windows: the zip's exe, playing in Cap Kingdom"
 mkdir -p "$WORK/win" && /c/Windows/System32/tar.exe -xf "$ZIP" -C "$WORK/win"
-( cd "$WORK/win/Super Odyssey PC Recomp" &&
+( cd "$WORK/win/Super Odyssey PC Recomp SMOO" &&
   ODYSSEY_DATA_ROOT="$TESTDATA" ODYSSEY_SAVE_DIR="$TESTDATA/save-cap" ODYSSEY_PREPARE=0 ODYSSEY_NO_UPDATE_CHECK=1 \
   ODYSSEY_WINDOW=1280x720 ODYSSEY_INPUT='1500:A:8,1650:A:8,1800:A:8,1950:A:8,2100:A:8' ODYSSEY_WINDOW_SHOT=2700 \
   ODYSSEY_WINDOW_SHOT_PATH="$(cygpath -m "$WORK/windows-play.png")" ODYSSEY_EXIT_AFTER_SHOT=1 \
@@ -130,7 +138,7 @@ say "3b/7  Windows: the shipped pipeline seed against this build's shaders"
 SEEDROOT="$WORK/seedcheck"
 mkdir -p "$SEEDROOT/cache"
 cmd /c mklink /J "$(cygpath -w "$SEEDROOT/extracted")" "$(cygpath -w "$SEEDDATA/extracted")" > /dev/null
-( cd "$WORK/win/Super Odyssey PC Recomp" &&
+( cd "$WORK/win/Super Odyssey PC Recomp SMOO" &&
   ./SuperOdysseyRecomp.exe --unpack-seed "$(cygpath -w "$SEEDROOT/cache/graphics-pipelines.bin")" > "$WORK/seed-unpack.log" 2>&1
   for pass in all recorded; do
       ODYSSEY_PRECOMPILE_MEM_MB=0 timeout 1800 ./SuperOdysseyRecomp.exe --prepare-shaders $pass --data-root "$(cygpath -w "$SEEDROOT")" \
@@ -154,7 +162,7 @@ say "3c/7  Windows: a new player's play translates no shaders"
 # quit counts the programs it had to translate itself; the release stops above 50 (2026-11-19: 10 on a 3-minute ride,
 # was 12,646 - each ~4.6 ms of a worker's time with its draws skipped meanwhile).
 cp -r "${RIDESAVE:-$TESTDATA/save-cap}" "$WORK/save-play"
-( cd "$WORK/win/Super Odyssey PC Recomp" &&
+( cd "$WORK/win/Super Odyssey PC Recomp SMOO" &&
   if [ -n "${RIDE:-}" ]; then export ODYSSEY_INPUT_REPLAY="$(cygpath -w "$RIDE")"; fi &&
   ODYSSEY_DATA_ROOT="$(cygpath -w "$SEEDROOT")" ODYSSEY_SAVE_DIR="$(cygpath -w "$WORK/save-play")" ODYSSEY_PREPARE=0 \
   ODYSSEY_NO_CONFIG=1 ODYSSEY_NO_UPDATE_CHECK=1 ODYSSEY_DISCORD=0 ODYSSEY_WINDOW=1280x720 \
@@ -179,7 +187,7 @@ if [ "$FULL" != 1 ]; then
 elif [ -n "${GATE_141:-}" ]; then
     say "3d/7  regression checks against the last release (tools/regression.py)"
     REGRESSION=1
-    python tools/regression.py check --exe "$WORK/win/Super Odyssey PC Recomp/SuperOdysseyRecomp.exe" --out "$WORK/regression"         --log "$WORK/windows.log" --log "$WORK/seed-all.log" --log "$WORK/seed-recorded.log" --log "$WORK/play.log" ||
+    python tools/regression.py check --exe "$WORK/win/Super Odyssey PC Recomp SMOO/SuperOdysseyRecomp.exe" --out "$WORK/regression"         --log "$WORK/windows.log" --log "$WORK/seed-all.log" --log "$WORK/seed-recorded.log" --log "$WORK/play.log" ||
         { echo "regression checks failed - not releasing ($WORK/regression: results.json, tour-*/report.html)"; exit 1; }
 else
     echo "WARNING: no GATE_141 in tools/release.local.sh - regression checks skipped"
@@ -206,12 +214,16 @@ elif [ -n "$DECK" ] && timeout 15 $SSH "$DECK" true 2>/dev/null; then
     timeout 60 $SCP "$DECK:/run/media/deck/SN01T/sopr-fonttest/build/window.png" "$(cygpath -m "$WORK/deck.png")" || true
     echo "ok; look at $WORK/deck.png"
 else
-    echo "WARNING: the Steam Deck isn't reachable - the Linux build is covered only by the catalog probe below"
+    echo "WARNING: the Steam Deck isn't reachable - the Linux build is covered only by the catalog probe below, if PROBE is set"
 fi
 
-say "5/7  the AppImage catalog's test, before publishing (started after the build)"
-probe_wait || { echo "the catalog probe failed on the build - not releasing"; exit 1; }
-echo ok
+if [ -n "$PROBE" ]; then
+    say "5/7  the AppImage catalog's test, before publishing (started after the build)"
+    probe_wait || { echo "the catalog probe failed on the build - not releasing"; exit 1; }
+    echo ok
+else
+    say "5/7  the AppImage catalog's test: skipped (no PROBE repository for this fork)"
+fi
 
 say "6/7  publishing v$VERSION"
 git push -q origin "$SHA:refs/heads/main"
@@ -226,11 +238,15 @@ gh workflow run macos-build.yml --repo "$REPO" --ref main -f version="$VERSION" 
 
 [ "$REGRESSION" = 1 ] && python tools/regression.py accept --out "$WORK/regression"  # (the next release's baseline)
 
-say "7/7  the catalog's test on the published file"
-if probe "https://github.com/$REPO/releases/download/v$VERSION/$(basename "$APP" | tr ' ' '.')"; then
-    echo "RELEASED and confirmed: https://github.com/$REPO/releases/tag/v$VERSION"
+if [ -n "$PROBE" ]; then
+    say "7/7  the catalog's test on the published file"
+    if probe "https://github.com/$REPO/releases/download/v$VERSION/$(basename "$APP" | tr ' ' '.')"; then
+        echo "RELEASED and confirmed: https://github.com/$REPO/releases/tag/v$VERSION"
+    else
+        echo "RELEASED, but the probe failed on the published file - look into it before a catalog /retest"
+    fi
+    gh release delete staging --repo "$PROBE" -y --cleanup-tag 2>/dev/null || true
 else
-    echo "RELEASED, but the probe failed on the published file - look into it before a catalog /retest"
+    say "7/7  published: https://github.com/$REPO/releases/tag/v$VERSION (no catalog probe configured)"
 fi
-gh release delete staging --repo "$PROBE" -y --cleanup-tag 2>/dev/null || true
 git push -q origin --delete "$BRANCH" 2>/dev/null || true

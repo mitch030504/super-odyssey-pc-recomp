@@ -76,7 +76,7 @@ jobs:
         run: make -j4 dist
       - name: Contents
         run: |
-          cd "build/dist/Super Odyssey PC Recomp"
+          cd "build/dist/Super Odyssey PC Recomp SMOO"
           ls -la
           ls licenses
           du -sh .

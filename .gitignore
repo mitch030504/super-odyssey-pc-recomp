@@ -49,3 +49,6 @@ generated141/
 # local assistant settings
 /.claude/settings.local.json
 tools/release.local.sh
+
+# The agents' handoff notes (CLAUDE.md, "Agent Handoff"): local to each machine, never committed
+.ai/

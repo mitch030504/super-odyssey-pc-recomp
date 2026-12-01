@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Super Odyssey PC Recomp
-Comment=Super Mario Odyssey, recompiled for PC (bring your own game)
+Name=Super Odyssey PC Recomp SMOO
+Comment=Super Mario Odyssey, recompiled for PC, with SMOO-Plus online co-op (bring your own game)
 Exec=SuperOdysseyRecomp
-Icon=superodysseyrecomp
+Icon=superodysseyrecompsmoo
 Categories=Game;
 Terminal=false
 Actions=Configure;

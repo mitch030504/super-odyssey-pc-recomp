@@ -6,8 +6,8 @@
 
 // What Explorer's properties and the Task Manager show
 1 VERSIONINFO
-FILEVERSION 0, 4, 1, 0
-PRODUCTVERSION 0, 4, 1, 0
+FILEVERSION 1, 2, 0, 1
+PRODUCTVERSION 1, 2, 0, 1
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -17,10 +17,10 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Super Odyssey PC Recomp contributors"
             VALUE "FileDescription", "Super Odyssey Configuration"
-            VALUE "ProductName", "Super Odyssey PC Recomp"
+            VALUE "ProductName", "Super Odyssey PC Recomp SMOO"
             VALUE "InternalName", "SuperOdysseyConfiguration"
-            VALUE "FileVersion", "1.2.0"
-            VALUE "ProductVersion", "1.2.0"
+            VALUE "FileVersion", "1.2.0.1"
+            VALUE "ProductVersion", "1.2.0.1"
             VALUE "OriginalFilename", "Super Odyssey Configuration.exe"
             VALUE "LegalCopyright", "MIT License. Not affiliated with Nintendo."
         END

@@ -6,6 +6,12 @@ your job is to make measurable progress toward the goals below and to prove it w
 
 Last updated 2026-11-15, on branch `linux-deck` at commit 6734b81 plus the dev-loop scripts.
 
+> **Note (2026-11-30): the current owner has no Steam Deck.** The Deck numbers, the Deck loop (`tools/deck_dev.sh`) and
+> "the owner's Deck / saves" below are the project's history from before; don't plan work that needs a Deck or ask the
+> owner to run one. This PC is Linux (CachyOS, Radeon RX 9070 XT); test copies live in `~/sopr-test-*`. The current
+> track (branch `smoo-plus`): SMOO-Plus SR-1.0.0, [SMOO-PLUS-PORT.md](SMOO-PLUS-PORT.md), "SR-1.0.0". The Nextendo
+> Network client was dropped and its code removed (owner, 2026-11-30).
+
 ---
 
 ## 1. The goals (in the owner's words, turned into targets)
@@ -60,6 +66,14 @@ standing rule for every change.
 - **Catch-up clock** (Linux default, `ODYSSEY_GAMEPLAY_CATCHUP=0` off; runtime/gameplay_clock.h): below 60 FPS the
   game runs up to 3 game ticks per frame so game speed stays real time. At a forced ~35 FPS: 120-122 ticks per 2 s
   with it, 62-74 without.
+
+### Local only, on `smoo-plus`: SMOO-Plus online multiplayer
+- The official SMOO-Plus 0.6.0-pre mod binary is lifted and run as a fourth guest module, on game 1.0.0 and Linux.
+  Two recomp clients on a local Smoo-Plus server see each other. Design, status, how to run a test client, and
+  what is left: [SMOO-PLUS-PORT.md](SMOO-PLUS-PORT.md).
+- **Now (owner, 2026-11-30): SMOO only, on SR-1.0.0** (two SR clients play together on a local server; one smoo.it
+  session OK). Next: the first-boot crash, checkpoint / regional-coin sync, play-testing, release readiness. The
+  Nextendo Network client was dropped and its code removed.
 
 ### Steam Deck numbers
 - Scripted Bonneton walk (bench below), defaults: **56-60 FPS** (was 42-46 before the fixes).
