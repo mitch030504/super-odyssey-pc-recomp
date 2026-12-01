@@ -25,9 +25,11 @@
 // Ryujinx's Ryujinx.HLE/HOS/Services/Sockets/Bsd/IClient.cs, checked command by command.
 //
 // Guest fds are this file's own table (BSD_MAX_FDS), never host fds. Every host call that can block runs off the guest
-// core gate (kernel_ungated_begin / _end, rt.h) and in slices of BSD_SLICE_MS; a reboot's hook (bsd_reboot_stop, the
-// runtime's reset hook that kernel_stop_threads runs before it joins the guest threads) shuts and closes every host
-// socket, so a waiting command returns within a slice and its thread reaches the reboot's safe point.
+// core gate (kernel_ungated_begin / _end, rt.h). Such a call on a blocking guest socket sits in the host kernel until
+// data or an error comes (the host socket is blocking too), so a reboot ends it by shutting and closing every host
+// socket: bsd_reboot_stop, which this file registers as an unwind hook (rt.h rt_unwind_hook), so kernel_stop_threads
+// runs it as unwinding starts, before it joins the guest threads. The call then answers EOF or an error, its thread
+// returns through the svc and reaches the reboot's safe point.
 //
 // The service's own test (tests/bsd_test.c, `make test-bsd`) drives these handlers without the kernel: guest addresses
 // are host addresses (runtime/cpu.h), so its buffers are plain memory too.
@@ -390,9 +392,11 @@ static bool sock_nonblock(BsdSock *s) {
 }
 
 // ------------------------------------------------------------------ the waits
-// A socket call that may block: one non-blocking try per slice, off the guest cores (kernel_ungated_begin / _end), to
-// timeout_ns (0: no limit) - so a reboot (which sets bsd_stopped and shuts every socket, bsd_reboot_stop) ends it
-// within a slice. False = the guest gets *e (its errno), true = it got *ret.
+// A socket call that may block: one host call (recv / recvfrom / send / sendto / accept), off the guest cores
+// (kernel_ungated_begin / _end). A blocking guest socket's host socket is blocking too, so the call sits in the host
+// kernel until data or an error comes: a reboot ends it by shutting and closing the socket (bsd_reboot_stop, run as
+// unwinding starts), which wakes the call with EOF or an error. timeout_ns (0 everywhere today) is for a try that can
+// answer nothing without blocking. False = the guest gets *e (its errno), true = it got *ret.
 typedef bool (*BsdTry)(BsdSock *s, void *ctx, int32_t *ret, int *e);
 
 static int bsd_wait(BsdSock *s, BsdTry attempt, void *ctx, int32_t *ret, uint64_t timeout_ns) {
@@ -425,15 +429,19 @@ static int bsd_wait(BsdSock *s, BsdTry attempt, void *ctx, int32_t *ret, uint64_
     return err;
 }
 
-// Runs under the lock: every socket's host side shut and closed (a blocked recv/send/accept/connect returns), and the
-// table's fds forgotten. The BsdSock stays for the threads still using it (sock_put frees it).
+// Runs under the lock: every socket's host side shut and closed, and the table's fds forgotten. The host field goes
+// first, so a thread that looks at the socket after this gets BSD_NO_SOCKET (an immediate error) rather than the
+// number of a closed - possibly reused - host fd. A blocked recv / recvfrom / send / sendto / accept / connect returns
+// at once from the shutdown (Linux) or the close (Winsock cancels a blocking call on a closed socket). The BsdSock
+// stays for the threads still using it (sock_put frees it).
 static void bsd_stop_locked(void) {
     if (!bsd_stopped)
         for (int i = 0; i < BSD_MAX_FDS; i++)
             if (bsd_fds[i] && bsd_fds[i]->host != BSD_NO_SOCKET) {
-                bsd_host_shutdown(bsd_fds[i]->host, 2);  // a blocked recv/send/accept returns at once
-                bsd_host_close(bsd_fds[i]->host);
+                bsd_socket_t h = bsd_fds[i]->host;
                 bsd_fds[i]->host = BSD_NO_SOCKET;
+                bsd_host_shutdown(h, 2);  // a blocked recv/send/accept/connect returns at once
+                bsd_host_close(h);
                 bsd_fds[i]->connecting = false;
             }
     bsd_stopped = true;
@@ -446,10 +454,10 @@ static void bsd_stop_locked(void) {
     }
 }
 
-// A reboot while guest threads are still running: kernel_stop_threads calls this (the runtime's reset hooks: main.c's
-// reboot_hooks) before it joins them, so a thread waiting in a socket call returns within its slice and reaches the
-// reboot's safe point. Safe to call more than once; the guest's own calls into the service while a reboot runs come
-// through bsd_handler, which calls it too.
+// A reboot while guest threads are still running: kernel_stop_threads runs this as unwinding starts (rt.h
+// rt_unwind_hook, which this file registers below), before it joins them, so a thread sitting in a socket call returns
+// now and reaches the reboot's safe point. Safe to call more than once; the guest's own calls into the service while a
+// reboot runs come through bsd_handler, which calls it too.
 void bsd_reboot_stop(void) {
     lock_take();
     bool had = false;
@@ -458,6 +466,10 @@ void bsd_reboot_stop(void) {
     lock_drop();
     if (had) LOG("[bsd] reboot: every host socket closed\n");
 }
+
+// The reboot's host-wait hook, registered before any thread runs (a socket call can only block after this file served
+// one). kernel.c runs it from kernel_stop_threads; it knows no service.
+__attribute__((constructor)) static void bsd_register_reboot_stop(void) { rt_unwind_hook(bsd_reboot_stop); }
 
 // After every thread has stopped: the table is empty already, and the next boot starts with fresh sockets.
 RT_ON_RESET(bsd_reset) {

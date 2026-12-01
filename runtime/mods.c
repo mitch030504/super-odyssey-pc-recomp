@@ -381,8 +381,8 @@ static void scan_once(void) {
             else if (v[i].code_blocked) state = " (another code mod is on: only one can run)";
             else if (v[i].code_state == MOD_CODE_ACTIVE) state = v[i].on ? " (its code mod runs)" : " (its code mod is off)";
             else if (v[i].code) state = " (its code patches can't be used)";
-            LOG("[mods] %s (mods/%s): %s, %d files%s%s\n", v[i].name, v[i].id, v[i].on ? "on" : "off", v[i].files,
-                v[i].code_name[0] ? v[i].code_name : "", state);
+            LOG("[mods] %s (mods/%s): %s, %d files%s%s%s\n", v[i].name, v[i].id, v[i].on ? "on" : "off", v[i].files,
+                v[i].code_name[0] ? ", code mod " : "", v[i].code_name, state);
         }
     }
     pthread_mutex_unlock(&g_lock);

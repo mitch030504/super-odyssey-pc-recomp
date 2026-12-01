@@ -6,8 +6,8 @@
 // The resolver is this file's stand-in (tests/host_netdb.h, sfdnsres.c's BSD_TEST_NO_HOST_NETDB): it knows localhost,
 // 127.0.0.1 and "1027", so no name server is needed and the answers are the same on every machine.
 //
-// No kernel: runtime/kernel.c is linked for g_rt_unwind, and tests/bsd_test_stubs.c stands in for the rest (no guest
-// threads ever run here, so the core gate does nothing).
+// No guest thread runs: runtime/kernel.c is linked for g_rt_unwind and kernel_stop_threads (the reboot's step 1, which
+// the reboot test drives), and tests/bsd_test_stubs.c stands in for the rest (so the core gate does nothing).
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
@@ -35,8 +35,8 @@ typedef void (*BsdHandler)(Service *s, IpcReq *req, IpcResp *resp);
 void test_bsd_u(Service *s, IpcReq *req, IpcResp *resp);
 void test_bsd_s(Service *s, IpcReq *req, IpcResp *resp);
 void test_sfdnsres(Service *s, IpcReq *req, IpcResp *resp);
-void bsd_reboot_stop(void);  // (services/bsd.c: a reboot closes the sockets, what kernel_stop_threads' hooks run)
 extern volatile int g_rt_unwind;  // (kernel.c)
+void kernel_stop_threads(void (*idle)(void));  // (kernel.c: a reboot's step 1, which the reboot test drives)
 
 static int checks, failures;
 
@@ -230,6 +230,19 @@ static RecvFromRet recvfrom_g(BsdHandler h, int32_t fd, void *data, size_t n) {
     call_init(&c, 9);
     in32(&c, fd), in32(&c, 0);
     buf(&c, data, n, true);
+    RecvFromRet r;
+    memset(&r, 0, sizeof r);
+    buf(&c, &r.from, sizeof r.from, true);
+    call_run(&c, h);
+    r.ret.ret = out_i32(&c, 0), r.ret.errno_ = out_u32(&c, 4), r.addrlen = out_u32(&c, 8), r.ret.result = c.resp.result;
+    return r;
+}
+
+// Accept: (fd), the peer's address out -> (ret, errno, addrlen).
+static RecvFromRet accept_g(BsdHandler h, int32_t fd) {
+    Call c;
+    call_init(&c, 12);
+    in32(&c, fd);
     RecvFromRet r;
     memset(&r, 0, sizeof r);
     buf(&c, &r.from, sizeof r.from, true);
@@ -749,53 +762,103 @@ static void test_services_agree(void) {
     by_fd(test_bsd_s, 26, b.ret, 0, false);
 }
 
-// A reboot: a guest thread waiting in a blocking Recv is ended by it (bsd_reboot_stop, what the runtime's hooks run)
-// within a slice, not held until the host's socket times out.
+// A reboot while guest threads are blocked in the service's host calls. kernel_stop_threads (the runtime's step 1) sets
+// g_rt_unwind, then runs the host-wait hooks - bsd_reboot_stop among them, which this build registered at startup - and
+// so shuts and closes every host socket before it waits for the threads. A blocking Recv (the mod's receive thread,
+// the hang this came from) and a blocking Accept must then answer with EOF / an error within a moment, not stay in the
+// host kernel. The watchdog turns a call that never comes back into a failed run instead of a test that hangs.
 typedef struct {
     int fd;
     int32_t ret;
     uint32_t errno_;
-    uint64_t ms;
-} BlockingRecv;
+    double ms;  // how long the call took: the reboot starts 150 ms into it
+} BlockedCall;
 
-static uint64_t now_ms(void) { return (uint64_t)clock() * 1000ull / (uint64_t)CLOCKS_PER_SEC; }
+static double now_ms(void) { return (double)plat_now_ns() / 1e6; }
 
-static void *blocking_recv_thread(void *p) {
-    BlockingRecv *b = p;
+static void watchdog_fire(int sig) {  // (a signal handler: write and _Exit, nothing that takes a lock)
+    (void)sig;
+    static const char msg[] = "FAIL the reboot left a socket call blocked (watchdog)\n";
+    (void)!write(1, msg, sizeof msg - 1);
+    _Exit(1);
+}
+
+static void watchdog_ms(unsigned ms) {  // (SIGALRM: POSIX hosts only, which is all this test builds on)
+    signal(SIGALRM, watchdog_fire);
+    alarm((ms + 999) / 1000);
+}
+
+static void *blocked_recv_thread(void *p) {
+    BlockedCall *b = p;
     char buf[64];
-    uint64_t t0 = now_ms();
-    b->ret = recv_g(test_bsd_u, 8, b->fd, buf, sizeof buf).ret;
-    b->errno_ = recv_g(test_bsd_u, 8, -1, buf, 0).errno_;  // (a second call: the socket is gone now)
+    double t0 = now_ms();
+    Ret r = recv_g(test_bsd_u, 8, b->fd, buf, sizeof buf);
+    b->ret = r.ret, b->errno_ = r.errno_;
     b->ms = now_ms() - t0;
     return NULL;
 }
 
-static void *reboot_thread(void *p) {
-    (void)p;
-    struct timespec ts = {0, 150 * 1000000L};
-    nanosleep(&ts, NULL);
-    bsd_reboot_stop();
+static void *blocked_accept_thread(void *p) {
+    BlockedCall *b = p;
+    double t0 = now_ms();
+    RecvFromRet r = accept_g(test_bsd_s, b->fd);
+    b->ret = r.ret.ret, b->errno_ = r.ret.errno_;
+    b->ms = now_ms() - t0;
     return NULL;
 }
 
 static void test_reboot(Server *srv) {
+    // A connected, blocking TCP socket with nothing to read: Recv waits in the host.
     Echo echo = {srv->fd, 0};
     pthread_t srv_th;
     pthread_create(&srv_th, NULL, tcp_echo, &echo);
     Ret r = sock_new(test_bsd_u, 2, AF_INET_G, SOCK_STREAM_G);
-    int fd = r.ret;
+    int rfd = r.ret;
     GSockAddr a;
     gsockaddr(&a, 0x7F000001u, port_of(srv));
-    r = sock_addr(test_bsd_u, 14, fd, &a);
-    BlockingRecv b = {fd, 0, 0, 0};
-    pthread_t guest, rebooter;
-    pthread_create(&guest, NULL, blocking_recv_thread, &b);
-    pthread_create(&rebooter, NULL, reboot_thread, NULL);
-    pthread_join(rebooter, NULL);
-    pthread_join(guest, NULL);
-    // The second call in the thread is the real check of the call's answer; the first's is not recorded, so redo it:
-    check(b.errno_ == E_BADF, "after the reboot the socket is gone: %u (EBADF 9)", b.errno_);
-    check(b.ms < 1000, "the blocking Recv ended %.0f ms after it started (a reboot at 150 ms)", (double)b.ms);
+    r = sock_addr(test_bsd_u, 14, rfd, &a);
+    check(rfd >= 0 && r.ret == 0 && r.errno_ == 0, "a connected blocking socket for Recv: fd %d", rfd);
+
+    // A blocking listener with no connection coming: Accept waits in the host.
+    Ret l = sock_new(test_bsd_s, 2, AF_INET_G, SOCK_STREAM_G);
+    int lfd = l.ret;
+    GSockAddr any;
+    gsockaddr(&any, 0, 0);
+    Ret bnd = sock_addr(test_bsd_s, 13, lfd, &any);
+    Ret li = by_fd(test_bsd_s, 18, lfd, 8, true);  // Listen(fd, backlog)
+    check(lfd >= 0 && bnd.ret == 0 && li.ret == 0 && li.errno_ == 0, "a blocking listener for Accept: fd %d", lfd);
+
+    BlockedCall recv_call = {rfd, 0, 0, 0}, accept_call = {lfd, 0, 0, 0};
+    pthread_t recv_th, accept_th;
+    watchdog_ms(5000);
+    pthread_create(&recv_th, NULL, blocked_recv_thread, &recv_call);
+    pthread_create(&accept_th, NULL, blocked_accept_thread, &accept_call);
+    struct timespec ts = {0, 150 * 1000000L};
+    nanosleep(&ts, NULL);  // (both are in their host call by now)
+
+    uint64_t t0 = plat_now_ns();
+    kernel_stop_threads(NULL);  // the reboot, step 1: g_rt_unwind, then the host waits that registered (bsd_reboot_stop)
+    uint64_t stop_ms = (plat_now_ns() - t0) / 1000000ull;
+    pthread_join(recv_th, NULL);
+    pthread_join(accept_th, NULL);
+    alarm(0);
+
+    printf("[test] the reboot's stop took %llu ms; Recv: %d/%u after %.0f ms; Accept: %d/%u after %.0f ms\n",
+           (unsigned long long)stop_ms, recv_call.ret, recv_call.errno_, recv_call.ms, accept_call.ret,
+           accept_call.errno_, accept_call.ms);
+    check(g_rt_unwind == 1, "the reboot set g_rt_unwind: %d", g_rt_unwind);
+    check(recv_call.ms < 1000 && (recv_call.ret == 0 || (recv_call.ret < 0 && recv_call.errno_ != 0)),
+          "the blocking Recv answered (EOF or an error) %.0f ms in: %d/%u", recv_call.ms, recv_call.ret,
+          recv_call.errno_);
+    check(accept_call.ms < 1000 && accept_call.ret < 0 && accept_call.errno_ != 0,
+          "the blocking Accept answered (an error) %.0f ms in: %d/%u", accept_call.ms, accept_call.ret,
+          accept_call.errno_);
+    // The sockets are the table's no more: a call made after unwinding started answers at once, as the reboot's guest
+    // threads' own calls do (bsd_handler runs bsd_reboot_stop again, then the command finds no fd).
+    r = recv_g(test_bsd_u, 8, rfd, NULL, 0);
+    check(r.ret == -1 && r.errno_ == E_BADF, "after the reboot the socket is gone: %d/%u (EBADF 9)", r.ret, r.errno_);
+    r = sock_new(test_bsd_u, 2, AF_INET_G, SOCK_STREAM_G);
+    check(r.ret == -1, "a socket made after unwinding started: %d/%u (refused)", r.ret, r.errno_);
     pthread_join(srv_th, NULL);
 }
 
@@ -994,8 +1057,8 @@ int main(void) {
     test_refused(test_bsd_u);
     test_udp(test_bsd_s, &udp);
     test_services_agree();
-    test_reboot(&tcp);
     test_dns();
+    test_reboot(&tcp);  // (last: it stops the guest threads' socket calls for good, as a reboot does)
 
     close(tcp.fd);
     close(udp.fd);

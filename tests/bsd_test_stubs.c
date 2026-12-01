@@ -7,7 +7,7 @@
 #include "../runtime/hle.h"
 
 // (the core gate and the reboot hook call are kernel.c's own: no guest thread runs here, so the gate does nothing and
-// the test calls bsd_reboot_stop, the hook's body, directly)
+// the reboot test drives kernel_stop_threads, which runs the host-wait hook bsd.c registered)
 
 uint64_t plat_now_ns(void) {
     struct timespec ts;
