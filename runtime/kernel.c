@@ -1070,8 +1070,9 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
     case 0x74: case 0x75: {  // MapProcessMemory(dst, process, src, size) / UnmapProcessMemory(dst, process, src, size)
         // A code mod's LibHakkun (hk/hook/MapUtil.cpp mapRoToRw) maps an RW alias of each module's .text and .rodata with
         // svc 0x74, of its own process (GetInfo 65001's handle), and writes the game's code through it: the alias has to be
-        // the same physical pages as the original (rtld.c's aliases: platform.h plat_alias, Linux - one per module, made
-        // before a code mod's init). Without a code mod nothing maps an alias: as before.
+        // the same physical pages as the original (rtld.c's aliases: platform.h plat_alias - Linux's shared mappings,
+        // macOS' Mach VM remaps, Windows' section views - one per module, made before a code mod's init). Without a code
+        // mod nothing maps an alias: as before.
         uint64_t process = x[1] & 0xffffffffu, src = x[2], size = x[3];
         if (!loader_module("subsdk4") || process != PSEUDO_PROCESS)
             FATAL("unimplemented svc 0x%x at %llx (x0=%llx x1=%llx x2=%llx x3=%llx)\n", imm, pc, x[0], x[1], x[2], x[3]);
@@ -1098,9 +1099,9 @@ static void svc_impl(Cpu *c, uint32_t imm, uint64_t pc) {
                 break;
             }
             if (!plat_alias(x[0], src, size))
-                FATAL("svc 0x74: no alias of %#llx+%#llx at %#llx: the alias address isn't 64 KB-congruent with its "
-                      "source, and Windows can only map a view there: this build of the mod can't run on Windows (its "
-                      "memory mapping needs Linux; use the recomp fork's build)\n", (unsigned long long)src,
+                FATAL("svc 0x74: no alias of %#llx+%#llx at %#llx: the alias isn't at the same offset in its page as its "
+                      "source, and Windows and macOS can only share a page there: this build of the mod can't run on this "
+                      "OS (its memory mapping needs Linux; use the recomp fork's build)\n", (unsigned long long)src,
                       (unsigned long long)size, (unsigned long long)x[0]);
             region_insert(x[0], size, 7, 3, false);  // (MemoryState_Alias: what QueryMemory says there, so nothing maps over it)
             LOG("[kernel] MapProcessMemory %#llx <- %#llx+%#llx (a code mod's RW alias)\n", (unsigned long long)x[0],

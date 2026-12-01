@@ -44,8 +44,10 @@ const CodeMod *codemod_known(const uint8_t sha256[32]) {
 
 bool codemod_runs_on(const CodeMod *cm, int os) {
     if (!cm) return false;
-    if (os == CODEMOD_OS_MACOS) return false;  // (no shared pages: platform/macos.c plat_share)
-    return os != CODEMOD_OS_WINDOWS || cm->alias64k;
+    // Linux maps a shared range anywhere. Windows and macOS map a module's pages twice only where the alias sits at the
+    // same offset in its page(s) as its source (64 KB on Windows, at least 16 KB on macOS), which the recomp fork's
+    // LibHakkun picks; the official builds' random 4 KB-aligned aliases aren't.
+    return os == CODEMOD_OS_LINUX || cm->alias64k;
 }
 
 #ifdef _WIN32  // (codemod_peek: only the Windows window asks, runtime/platform/windows_mem.c)

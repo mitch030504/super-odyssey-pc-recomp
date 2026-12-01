@@ -19,15 +19,16 @@ typedef struct {
     const char *manifest;  // its live sites, the generator's --sites (data/mods/: another worker makes it), "" = none yet
     uint64_t game_buildid;  // of main: CODEMOD_GAME_100_MAIN_BUILDID
     const char *game_name;  // "1.0.0"
-    bool alias64k;         // its LibHakkun picks RW aliases congruent to the source modulo 64 KB (Windows needs that)
+    bool alias64k;         // its LibHakkun picks RW aliases congruent to the source modulo 64 KB (Windows needs that; macOS'
+                           // 16 KB pages accept those too)
 } CodeMod;
 
 const CodeMod *codemod_known(const uint8_t sha256[32]);  // NULL: not a known code mod
 // The OS codemod_runs_on (and runtime/mods.c mods_code_state) is asked about: on Linux every known mod runs (a shared
-// range is mapped anywhere); on Windows only one whose LibHakkun picks an RW alias address congruent to the source modulo
-// 64 KB (platform/windows_mem.c plat_alias: a file mapping's view starts on a 64 KB boundary); on macOS none yet (no
-// shared pages for LibHakkun's RW aliases: platform/macos.c plat_share). runtime/mods.c mods_code_os says which one this
-// build asks about.
+// range is mapped anywhere); on Windows and macOS only one whose LibHakkun picks an RW alias address congruent to the
+// source modulo the page size the mapping needs - 64 KB (platform/windows_mem.c plat_alias: a file mapping's view starts
+// on a 64 KB boundary; each macOS page is 16 KB, so a 64 KB-congruent alias is congruent there too). runtime/mods.c
+// mods_code_os says which one this build asks about.
 enum { CODEMOD_OS_LINUX, CODEMOD_OS_WINDOWS, CODEMOD_OS_MACOS };
 // Can this known mod's code run on `os`? False for NULL.
 bool codemod_runs_on(const CodeMod *cm, int os);

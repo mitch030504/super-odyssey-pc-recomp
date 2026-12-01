@@ -240,17 +240,18 @@ static bool game_matches(const CodeMod *cm) {
 }
 
 // A known code mod's state on this OS (code_state's rule, apart from the files): ACTIVE when the mod runs here, else
-// NEEDS_GAME (another game version), NEEDS_OS (this OS can't map its code: Windows without 64 KB-congruent aliases, macOS
-// with no shared pages) or NEEDS_ONLINE (Online multiplayer (SMOO-Plus) off: a code mod is for online play). `os`: the OS
-// asked (CODEMOD_OS_*); `online`: the setting's answer.
+// NEEDS_GAME (another game version), NEEDS_OS (this OS can't map its code: Windows and macOS without page-congruent
+// aliases) or NEEDS_ONLINE (Online multiplayer (SMOO-Plus) off: a code mod is for online play). `os`: the OS asked
+// (CODEMOD_OS_*); `online`: the setting's answer.
 int mods_code_state(bool game_matches, const CodeMod *cm, int os, bool online) {
     if (!game_matches) return MOD_CODE_NEEDS_GAME;
     if (!codemod_runs_on(cm, os)) return MOD_CODE_NEEDS_OS;
     return online ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_ONLINE;
 }
 
-// This build's OS, for a code mod's rule (codemod_runs_on) and the words the log and the Mods tab use: macOS has no
-// shared pages yet (platform/macos.c plat_share), so no code mod runs there.
+// This build's OS, for a code mod's rule (codemod_runs_on) and the words the log and the Mods tab use: Windows and macOS
+// map a module's pages twice only where the alias has the same offset in its page(s) as its source, so only the recomp
+// fork's build runs there (runtime/codemod.h).
 int mods_code_os(void) {
 #if defined(_WIN32)
     return CODEMOD_OS_WINDOWS;
@@ -381,12 +382,13 @@ static void scan_once(void) {
                 state = why;
             }
             else if (v[i].code_state == MOD_CODE_NEEDS_OS) {
-                if (mods_code_os() == CODEMOD_OS_MACOS)
-                    state = " (its code mod doesn't run on macOS yet: "
-                            "code mods (SMOO-Plus) run on Linux and Windows for now)";
-                else
-                    state = " (its code mod can't run on Windows: this build of it maps memory in a way only Linux "
-                            "supports - use the recomp fork's build)";
+                // (the same words on Windows and macOS: both map a module's pages twice only where the alias has the same
+                // offset in its page(s) as its source)
+                static char why_os[160];
+                snprintf(why_os, sizeof why_os, " (its code mod can't run on %s: this build of it maps memory in a way only "
+                          "Linux supports - use the recomp fork's build)",
+                          mods_code_os() == CODEMOD_OS_WINDOWS ? "Windows" : "macOS");
+                state = why_os;
             }
             else if (v[i].code_state == MOD_CODE_NEEDS_ONLINE)
                 state = " (its code mod needs Online multiplayer (SMOO-Plus) on - Mods > Online)";
@@ -420,13 +422,9 @@ bool mods_codemod_scan(CodeModState *state) {
         }
         else if (g_mods[i].code_state == MOD_CODE_NEEDS_OS) {
             on++;
-            if (mods_code_os() == CODEMOD_OS_MACOS)
-                LOG("[mods] %s is on, and its code mod doesn't run on macOS yet: "
-                    "code mods (SMOO-Plus) run on Linux and Windows for now - the game code stays the vanilla "
-                    "library's\n", g_mods[i].name);
-            else
-                LOG("[mods] %s is on, and its code mod can't run on Windows (its memory mapping needs Linux; the recomp "
-                    "fork's build of the same release can): the game code stays the vanilla library's\n", g_mods[i].name);
+            LOG("[mods] %s is on, and its code mod can't run on %s (its memory mapping needs Linux; the recomp fork's "
+                "build of the same release can): the game code stays the vanilla library's\n", g_mods[i].name,
+                mods_code_os() == CODEMOD_OS_WINDOWS ? "Windows" : "macOS");
         }
         else if (g_mods[i].code_state == MOD_CODE_NEEDS_ONLINE) {
             on++;

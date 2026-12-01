@@ -380,7 +380,8 @@ int main(void) {
 
         // Which known release the folder is (CODEMOD_EXPECT, default 0.6.0-pre): its name and its sha256's first bytes,
         // written out here so the test doesn't take them from the table it checks. alias64k: its LibHakkun picks an RW
-        // alias address congruent to the source modulo 64 KB (only the recomp fork's build), which Windows needs.
+        // alias address congruent to the source modulo 64 KB (only the recomp fork's build), which Windows needs and
+        // macOS' 16 KB pages accept.
         static const struct {
             const char *name, *sha8;
             uint8_t sha256[32];
@@ -398,10 +399,10 @@ int main(void) {
         };
 
         // The OS and Online rules (runtime/codemod.h codemod_runs_on, runtime/mods.h mods_code_state): Linux runs every
-        // known release; on Windows only the recomp fork's build can map its RW aliases (64 KB-congruent), so the official
-        // ones are refused there (MOD_CODE_NEEDS_OS) instead of dying at boot; macOS has no shared pages yet, so no
-        // release runs there (NEEDS_OS), the fork's build either. With Online multiplayer (SMOO-Plus) off, a release that
-        // would run is NEEDS_ONLINE (and the game version's and the OS's rules still come first).
+        // known release; on Windows and macOS only the recomp fork's build can map its RW aliases (64 KB-congruent, and
+        // so 16 KB-congruent too), and the official ones are refused there (MOD_CODE_NEEDS_OS) instead of dying at boot.
+        // With Online multiplayer (SMOO-Plus) off, a release that would run is NEEDS_ONLINE (and the game version's and
+        // the OS's rules still come first).
         for (size_t r = 0; r < sizeof RELEASES / sizeof RELEASES[0]; r++) {
             const CodeMod *cm = codemod_known(RELEASES[r].sha256);
             check(cm != NULL && !strcmp(cm->name, RELEASES[r].name), "%s is a known code mod (%s)", RELEASES[r].name,
@@ -410,7 +411,9 @@ int main(void) {
             check(codemod_runs_on(cm, CODEMOD_OS_WINDOWS) == RELEASES[r].alias64k, "%s on Windows: %s", RELEASES[r].name,
                   codemod_runs_on(cm, CODEMOD_OS_WINDOWS) ? "runs (its aliases are 64 KB-congruent)"
                                                           : "refused (its aliases aren't 64 KB-congruent)");
-            check(!codemod_runs_on(cm, CODEMOD_OS_MACOS), "%s: refused on macOS (no shared pages yet)", RELEASES[r].name);
+            check(codemod_runs_on(cm, CODEMOD_OS_MACOS) == RELEASES[r].alias64k, "%s on macOS: %s", RELEASES[r].name,
+                  codemod_runs_on(cm, CODEMOD_OS_MACOS) ? "runs (its aliases are 16 KB-congruent)"
+                                                        : "refused (its aliases aren't page-congruent)");
             check(mods_code_state(true, cm, CODEMOD_OS_LINUX, true) == MOD_CODE_ACTIVE,
                   "%s: ACTIVE on Linux with Online on", RELEASES[r].name);
             check(mods_code_state(true, cm, CODEMOD_OS_LINUX, false) == MOD_CODE_NEEDS_ONLINE,
@@ -422,9 +425,13 @@ int main(void) {
                   (RELEASES[r].alias64k ? MOD_CODE_NEEDS_ONLINE : MOD_CODE_NEEDS_OS),
                   "%s: %s on Windows with Online off", RELEASES[r].name,
                   RELEASES[r].alias64k ? "NEEDS_ONLINE" : "NEEDS_OS (its code can't run there at all)");
-            check(mods_code_state(true, cm, CODEMOD_OS_MACOS, true) == MOD_CODE_NEEDS_OS &&
-                  mods_code_state(true, cm, CODEMOD_OS_MACOS, false) == MOD_CODE_NEEDS_OS,
-                  "%s: NEEDS_OS on macOS with Online on or off", RELEASES[r].name);
+            check(mods_code_state(true, cm, CODEMOD_OS_MACOS, true) ==
+                  (RELEASES[r].alias64k ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_OS),
+                  "%s: %s on macOS", RELEASES[r].name, RELEASES[r].alias64k ? "ACTIVE" : "NEEDS_OS");
+            check(mods_code_state(true, cm, CODEMOD_OS_MACOS, false) ==
+                  (RELEASES[r].alias64k ? MOD_CODE_NEEDS_ONLINE : MOD_CODE_NEEDS_OS),
+                  "%s: %s on macOS with Online off", RELEASES[r].name,
+                  RELEASES[r].alias64k ? "NEEDS_ONLINE" : "NEEDS_OS (its code can't run there at all)");
             check(mods_code_state(false, cm, CODEMOD_OS_LINUX, true) == MOD_CODE_NEEDS_GAME &&
                   mods_code_state(false, cm, CODEMOD_OS_WINDOWS, true) == MOD_CODE_NEEDS_GAME &&
                   mods_code_state(false, cm, CODEMOD_OS_MACOS, true) == MOD_CODE_NEEDS_GAME &&
