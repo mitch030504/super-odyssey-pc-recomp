@@ -36,6 +36,11 @@ jobs:
           set -o pipefail
           mkdir -p build
           make -j"$(sysctl -n hw.ncpu)" runtime-objs 2>&1 | tee build/check.log
+      - name: Probe the guest window (diagnostic)
+        if: always()
+        run: |
+          clang -O1 -o build/vaprobe probe/vaprobe.c && for i in 1 2 3; do build/vaprobe; echo ---; done
+          sysctl hw.memsize vm.vm_page_free_target kern.osproductversion machdep.cpu.brand_string 2>/dev/null || true
       - name: Test the guest window's shared pages and aliases
         run: make test-mac-native
       - name: Log on failure
