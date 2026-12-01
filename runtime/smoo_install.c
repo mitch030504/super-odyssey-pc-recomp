@@ -13,8 +13,8 @@
 // verified copy (or none). A failure removes the temporary folder and leaves whatever was installed before.
 //
 // The extraction is the same as the Brazilian translation's installer (runtime/ptbr_install.c): Windows' system tar
-// (bsdtar), Linux's bundled bsdtar, macOS's /usr/bin/tar (also bsdtar). Only a zip whose SHA-256 matches is unpacked, so
-// no path in it is the player's.
+// (bsdtar), Linux's bundled bsdtar and - if that one can't read the zip - the system's /usr/bin/bsdtar, macOS's
+// /usr/bin/tar (also bsdtar). Only a zip whose SHA-256 matches is unpacked, so no path in it is the player's.
 #include "smoo_install.h"
 
 #include <errno.h>
@@ -171,42 +171,76 @@ static bool progress(uint64_t got, uint64_t total, void *ctx) {
     return !atomic_load(&g_cancelled);
 }
 
-// bsdtar: Windows' system tar, or the one that ships with the app (Linux's AppImage) - the same as the translation
-// installer. macOS ships bsdtar as its own tar (libarchive's), so it reads a zip too.
-static bool extractor(char *out, size_t cap) {
-#ifdef _WIN32
-    UINT n = GetSystemDirectoryA(out, (UINT)(cap - 12));
-    if (!n || n >= cap - 12) return false;
-    strcat(out, "\\tar.exe");
-    return true;
-#else
-    if (rt_resource("bsdtar", NULL, out, cap)) return true;
-    if (!access("/usr/bin/bsdtar", X_OK)) return snprintf(out, cap, "/usr/bin/bsdtar") < (int)cap;
-#ifdef __APPLE__
-    if (!access("/usr/bin/tar", X_OK)) return snprintf(out, cap, "/usr/bin/tar") < (int)cap;  // (bsdtar there)
-#endif
-    return false;
-#endif
+// bsdtar, in the order they are tried: the one ODYSSEY_BSDTAR names (a test's, or a player's), the app's own (Linux's
+// AppImage ships one: usr/bin/bsdtar), then the system's - the same as the translation installer. A bundled libarchive
+// built without a zip codec refuses the release's deflate zip ("Unsupported ZIP compression method (8: deflation)"),
+// so the system's (libarchive-tools) is the second chance. macOS ships bsdtar as its own tar (libarchive's), so it
+// reads a zip too; Windows' is its system tar.exe.
+#define EXTRACTORS 4
+
+static int add_extractor(char paths[EXTRACTORS][1200], int n, const char *path) {
+    for (int i = 0; i < n; i++)
+        if (!strcmp(paths[i], path)) return n;  // (the same path twice, e.g. ODYSSEY_BSDTAR naming the app's own)
+    if (n < EXTRACTORS && snprintf(paths[n], sizeof paths[0], "%s", path) < (int)sizeof paths[0]) n++;
+    return n;
 }
 
-// The zip's one folder stripped, so `into` becomes the release's folder as the game expects it (exefs/, romfs/).
-static bool unpack(const char *zip, const char *into, const char *log_path) {
-    char tar[1200];
-    if (!extractor(tar, sizeof tar)) return false;
-    const char *args[] = {tar, "-xf", zip, "-C", into, "--strip-components", "1", NULL};
-    PlatProc p = plat_spawn(args, log_path, false);
-    if (!p) return false;
-    for (int elapsed = 0; elapsed < 600; elapsed++) {  // (30 s: 2.5 MB)
-        int code = plat_proc_wait(p, false);
-        if (code >= 0) return code == 0;
-        if (atomic_load(&g_cancelled)) { plat_proc_kill(p); return false; }
+static int extractors(char paths[EXTRACTORS][1200]) {
+    int n = 0;
+    const char *named = getenv("ODYSSEY_BSDTAR");
+    if (named && *named) n = add_extractor(paths, n, named);
 #ifdef _WIN32
-        Sleep(50);
-#else
-        usleep(50000);
-#endif
+    char sys[1200];
+    UINT len = GetSystemDirectoryA(sys, (UINT)(sizeof sys - 12));
+    if (len && len < sizeof sys - 12) {
+        strcat(sys, "\\tar.exe");
+        n = add_extractor(paths, n, sys);
     }
-    plat_proc_kill(p);
+#else
+    char app[1200];
+    if (rt_resource("bsdtar", NULL, app, sizeof app)) n = add_extractor(paths, n, app);
+    if (!access("/usr/bin/bsdtar", X_OK)) n = add_extractor(paths, n, "/usr/bin/bsdtar");
+#ifdef __APPLE__
+    if (!access("/usr/bin/tar", X_OK)) n = add_extractor(paths, n, "/usr/bin/tar");  // (bsdtar there)
+#endif
+#endif
+    return n;
+}
+
+// The zip's one folder stripped, so `into` becomes the release's folder as the game expects it (exefs/, romfs/). Each
+// bsdtar is tried in turn: a failure (a codec it doesn't have, a partial extraction) is logged and the next one gets
+// the zip, and its own errors go after the first's in extract.log.
+static bool unpack(const char *zip, const char *into, const char *log_path) {
+    char tar[EXTRACTORS][1200];
+    int n = extractors(tar);
+    for (int i = 0; i < n; i++) {
+        const char *args[] = {tar[i], "-xf", zip, "-C", into, "--strip-components", "1", NULL};
+        PlatProc p = plat_spawn(args, log_path, i > 0);
+        if (!p) {
+            LOG("[online] %s couldn't be started\n", tar[i]);
+            continue;
+        }
+        int code = -1;
+        for (int elapsed = 0; elapsed < 600; elapsed++) {  // (30 s: 2.5 MB)
+            code = plat_proc_wait(p, false);
+            if (code >= 0) break;
+            if (atomic_load(&g_cancelled)) { plat_proc_kill(p); return false; }
+#ifdef _WIN32
+            Sleep(50);
+#else
+            usleep(50000);
+#endif
+        }
+        if (code < 0) {  // (still running at 30 s: nothing more to wait for)
+            plat_proc_kill(p);
+            code = 255;
+        }
+        if (code == 0) {
+            LOG("[online] the zip was unpacked with %s\n", tar[i]);
+            return true;
+        }
+        LOG("[online] %s couldn't unpack the zip (exit %d)\n", tar[i], code);
+    }
     return false;
 }
 

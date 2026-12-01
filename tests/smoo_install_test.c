@@ -4,7 +4,8 @@
 // it. Also refused: a zip whose bytes are another one's, a truncated one, and an unpacked copy whose subsdk4 (or romfs/)
 // isn't the release's - with nothing half-installed left behind and the installed copy untouched. And the start's own
 // decision (smoo_install_wanted): Online on with nothing installed and no copy in mods/ downloads; off, a copy in mods/
-// that runs, or a copy installed doesn't.
+// that runs, or a copy installed doesn't. On Linux the unpacking is also given an explicit bsdtar (ODYSSEY_BSDTAR), and
+// a first one that fails leaves the system's (/usr/bin/bsdtar) to unpack the zip, as an AppImage's bundled one needs.
 //
 // The real runtime files run (smoo_install.c, mods.c, codemod.c, codemod_modules.c, code_patches.c, nxcrypto.c); the
 // app's parts they ask for (the data root, settings, the loader's readers, localization, the process calls the unpacking
@@ -688,6 +689,34 @@ int main(void) {
         check(child_scan(scan_own_off, "own_off") == 0, "switched off, the downloaded copy runs (in a child)");
         settings_set_mod_off("MySmoo/exefs", false);
     }
+
+    // ---- 9. the unpacking with a bsdtar named by hand (ODYSSEY_BSDTAR, runtime/smoo_install.c's extractors), and the
+    // fallback a bundled libarchive without a zip codec needs: a first bsdtar that fails leaves Linux's system one
+    // (/usr/bin/bsdtar) to unpack the release. Linux only: macOS's /usr/bin/tar is already bsdtar, and Windows'
+    // extractor is its tar.exe (no second try there).
+#ifdef __linux__
+    if (access("/usr/bin/bsdtar", X_OK)) {
+        printf("  skip the bsdtar named by hand: no /usr/bin/bsdtar\n");
+    } else {
+        SmooInstallStatus st;
+        check(smoo_install_remove(g_root), "the copy removed, for the bsdtar named by hand");
+        setenv("ODYSSEY_BSDTAR", "/usr/bin/bsdtar", 1);
+        check(smoo_install_local(g_root, release), "smoo_install_local with ODYSSEY_BSDTAR=/usr/bin/bsdtar");
+        wait_install();
+        smoo_install_status(&st);
+        check(st.state == SMOO_INSTALL_READY && smoo_install_installed(g_root),
+              "the named bsdtar unpacked it (state %d%s%s)", st.state, st.error[0] ? ", " : "", st.error);
+        check(smoo_install_remove(g_root), "the copy removed again, for the failing one");
+        setenv("ODYSSEY_BSDTAR", "/bin/false", 1);  // (a bsdtar that fails: the system's gets the zip)
+        check(smoo_install_local(g_root, release), "smoo_install_local with ODYSSEY_BSDTAR=/bin/false");
+        wait_install();
+        smoo_install_status(&st);
+        check(st.state == SMOO_INSTALL_READY && smoo_install_installed(g_root),
+              "it failed and /usr/bin/bsdtar unpacked the zip instead (state %d%s%s)", st.state, st.error[0] ? ", " : "",
+              st.error);
+        unsetenv("ODYSSEY_BSDTAR");
+    }
+#endif
 
     printf("%s: %d failed\n", g_fail ? "FAILED" : "PASSED", g_fail);
     if (!g_fail && !getenv("SMOO_TEST_KEEP")) {  // (a failure's folder is kept, to look at)

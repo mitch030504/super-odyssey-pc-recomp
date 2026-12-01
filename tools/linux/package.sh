@@ -73,6 +73,7 @@ cp "$W/ffmpeg/COPYING.GPLv2" "$D/GPL-2.0.txt"
 cp "$W/shaderc/LICENSE" "$D/shaderc-Apache-2.0.txt"
 cp build/zig/LICENSE "$D/Zig-MIT.txt"
 cp "$W/libarchive/COPYING" "$D/libarchive.txt"
+cp "$W/zlib/LICENSE" "$D/zlib.txt"
 SP=$(echo "$L"/gen-venv/lib/python3.12/site-packages)
 cp "$SP"/pyinstaller-*.dist-info/licenses/COPYING.txt "$D/PyInstaller.txt"
 cp "$SP"/capstone-*.dist-info/LICENSE.TXT "$D/Capstone-BSD.txt" 2>/dev/null || true
@@ -82,6 +83,7 @@ cat > "$D/README.txt" <<'EOF'
 Super Odyssey PC Recomp SMOO - third-party components in this AppImage and their licences
 - SDL 3.4.16 (zlib) - SDL3-zlib.txt
 - libarchive/bsdtar 3.8.11 (BSD; translation package extraction) - libarchive.txt
+- zlib 1.3.1 (zlib licence; linked into bsdtar for the zip installs) - zlib.txt
 - FFmpeg 9.0.2, an LGPL-only build, linked dynamically (usr/lib) - FFmpeg-LGPL-2.1.txt; source:
   https://ffmpeg.org/releases/ffmpeg-9.0.2.tar.xz, configured as tools/linux/build_deps.sh in the source repository
 - shaderc 2026.3 (Apache 2.0) - shaderc-Apache-2.0.txt; Vulkan Memory Allocator (MIT); Dear ImGui (MIT); SMAA (MIT);

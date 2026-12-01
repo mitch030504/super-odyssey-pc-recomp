@@ -2,8 +2,9 @@
 # tools/linux/build_deps.sh <x86_64|aarch64> (inside the build container, tools/linux/appimage.sh): what the AppImage
 # links against and ships, from pinned sources into build/linux/<arch>/deps - SDL3, an LGPL-only FFmpeg with just what
 # the game's movies need (the configuration of tools/build_deps_windows.sh), shaderc (GLSL -> SPIR-V; Ubuntu 22.04 has
-# none), and the headers: Vulkan (newer than 22.04's), Vulkan Memory Allocator. aarch64 is cross-compiled against
-# the arm64 image's root filesystem in $SYSROOT. Each part is skipped when its output exists (delete deps/ to redo).
+# none), zlib and libarchive's bsdtar (the installers' zip/RAR extraction), and the headers: Vulkan (newer than 22.04's),
+# Vulkan Memory Allocator. aarch64 is cross-compiled against the arm64 image's root filesystem in $SYSROOT. Each part is
+# skipped when its output exists (delete deps/ to redo).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 . tools/fetch.sh
@@ -29,6 +30,8 @@ fetch https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/vulkan-sd
       6d1bb65e49520344cc0a48af3dc02e993781efff14c7ebdcb8ae9fa23ddf7e83 Vulkan-Headers-1.4.350.1.tar.gz
 fetch https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v3.3.0.tar.gz \
       c4f6bbe6b5a45c2eb610ca9d231158e313086d5b1a40c9922cb42b597419b14e VulkanMemoryAllocator-3.3.0.tar.gz
+fetch https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz \
+      9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib-1.3.1.tar.gz
 fetch https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz \
       a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2 libarchive-3.8.11.tar.xz
 
@@ -63,6 +66,20 @@ else
     FF_CROSS=(--cc=clang --cxx=clang++)
 fi
 
+# zlib, static, for libarchive's zip support: the SMOO-Plus release is a deflate-compressed zip, which a libarchive
+# built without zlib refuses ("Unsupported ZIP compression method (8: deflation)"). bsdtar links libz.a in, so it gains
+# no shared dependency (package.sh's bundling check names what goes into usr/lib). Its header and archive stay in deps/
+# for libarchive's FindZLIB; a shared zlib the install may also write is removed, and so is a bsdtar that an earlier
+# run built without zlib (the libarchive block below then rebuilds it with it).
+if [ ! -f "$P/lib/libz.a" ]; then
+    unpack zlib-1.3.1.tar.gz zlib
+    cmake -S "$W/zlib" -B "$W/zlib/build" -G Ninja "${CMAKE_CROSS[@]}" -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DZLIB_BUILD_EXAMPLES=OFF \
+        -DZLIB_BUILD_TESTING=OFF -DCMAKE_INSTALL_PREFIX="$P"
+    cmake --build "$W/zlib/build" -j"$JOBS" && cmake --install "$W/zlib/build"
+    rm -f "$P"/lib/libz.so* "$P/bin/bsdtar"  # (only the static one is linked in; the old bsdtar had no zlib)
+fi
+
 if [ ! -f "$P/bin/bsdtar" ]; then
     unpack libarchive-3.8.11.tar.xz libarchive
     cmake -S "$W/libarchive" -B "$W/libarchive/build-out" -G Ninja "${CMAKE_CROSS[@]}" \
@@ -70,7 +87,8 @@ if [ ! -f "$P/bin/bsdtar" ]; then
         -DENABLE_TEST=OFF -DENABLE_INSTALL=OFF -DENABLE_CPIO=OFF -DENABLE_CAT=OFF -DENABLE_UNZIP=OFF \
         -DENABLE_OPENSSL=OFF -DENABLE_NETTLE=OFF -DENABLE_MBEDTLS=OFF -DENABLE_LIBB2=OFF \
         -DENABLE_MD=OFF -DENABLE_LZ4=OFF -DENABLE_LZO=OFF -DENABLE_LZMA=OFF -DENABLE_ZSTD=OFF \
-        -DENABLE_ZLIB=OFF -DENABLE_BZip2=OFF -DENABLE_LIBXML2=OFF -DENABLE_BSDXML=OFF \
+        -DENABLE_ZLIB=ON -DZLIB_LIBRARY="$P/lib/libz.a" -DZLIB_INCLUDE_DIR="$P/include" \
+        -DENABLE_BZip2=OFF -DENABLE_LIBXML2=OFF -DENABLE_BSDXML=OFF \
         -DENABLE_EXPAT=OFF -DENABLE_PCREPOSIX=OFF -DENABLE_PCRE2POSIX=OFF -DENABLE_ACL=OFF -DENABLE_XATTR=OFF
     cmake --build "$W/libarchive/build-out" --target bsdtar -j"$JOBS"
     mkdir -p "$P/bin"
