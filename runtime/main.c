@@ -1,4 +1,4 @@
-// Super Odyssey PC Recomp entry: load modules, set up the kernel, run nn::init::Start on the main thread.
+// Super Odyssey PC Recomp SMOO entry: load modules, set up the kernel, run nn::init::Start on the main thread.
 #include <SDL3/SDL.h>
 #include <stdbool.h>
 #include <stdlib.h>

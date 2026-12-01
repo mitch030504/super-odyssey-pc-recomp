@@ -323,7 +323,7 @@ static bool files_from_package(const std::string &root, const std::string &pkg, 
     if (loader_peek_game((root + "/exefs/main").c_str()) != GAME_ODYSSEY) {
         nxpkg_close(p), nxpkg_close(u);
         fail("Wrong version of the game", u ? "That update isn't version 1.4.1 of Super Mario Odyssey."
-                                            : "Super Odyssey PC Recomp runs version 1.0.0 of Super Mario Odyssey (the base game), "
+                                            : RT_APP_NAME " runs version 1.0.0 of Super Mario Odyssey (the base game), "
                                               "optionally with the 1.4.1 update.");
         return false;
     }
@@ -356,7 +356,7 @@ static bool files_from_folder(const std::string &root, const std::string &src) {
         return false;
     }
     if (loader_peek_game((exefs + "/main").c_str()) != GAME_ODYSSEY) {
-        fail("Wrong version of the game", "Super Odyssey PC Recomp runs version 1.0.0 of Super Mario Odyssey, or 1.4.1 "
+        fail("Wrong version of the game", RT_APP_NAME " runs version 1.0.0 of Super Mario Odyssey, or 1.4.1 "
                                           "(the extracted folder with the update already applied).");
         return false;
     }
@@ -412,7 +412,7 @@ static void *work(void *) {
     g_t0 = plat_now_ns();
     g_cancel = 0;
     if (!gamebuild_available()) {
-        fail("The game code builder is missing", "Download Super Odyssey PC Recomp again and keep everything in its folder "
+        fail("The game code builder is missing", "Download " RT_APP_NAME " again and keep everything in its folder "
                                                  "together (the zig and odysseygen folders).");
         return NULL;
     }
@@ -1024,7 +1024,7 @@ static void config_page(float scale, ImFont *font, ImFont *big) {
         theme_logo(ImGui::GetWindowDrawList(), ImVec2(lp.x, lp.y + lh * 0.5f - sz * 0.55f), sz, IM_COL32(59, 196, 90, 255), 0);
         ImGui::Dummy(ImVec2(sz, lh));
         ImGui::SameLine(0, lh * 0.4f);
-        ImGui::TextUnformatted(g_configure ? "Super Odyssey Configuration" : g_cfg_settings ? tr("Settings") : "Super Odyssey PC Recomp");
+        ImGui::TextUnformatted(g_configure ? "Super Odyssey Configuration" : g_cfg_settings ? tr("Settings") : RT_APP_NAME);
     }
     ImGui::PopFont();
     ImGui::SameLine(0, 14 * scale);
@@ -1349,7 +1349,7 @@ void setup_draw(float scale, void *font_v, void *font_big_v) {
         theme_logo(ImGui::GetWindowDrawList(), ImVec2(lp.x, lp.y + lh * 0.5f - sz * 0.55f), sz, IM_COL32(59, 196, 90, 255), 0);  // (the icon's pipe green)
         ImGui::Dummy(ImVec2(sz, lh));
         ImGui::SameLine(0, lh * 0.35f);
-        ImGui::TextUnformatted(tr("Super Odyssey PC Recomp"));
+        ImGui::TextUnformatted(tr(RT_APP_NAME));
     }
     ImGui::PopFont();
     ImGui::PushStyleColor(ImGuiCol_Text, kTextDimV);

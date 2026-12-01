@@ -1,7 +1,7 @@
 {
   "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
   "format": 1,
-  "repo": "Simon3Sarkis/super-odyssey-pc-recomp",
+  "repo": "mitch030504/super-odyssey-pc-recomp",
   "inputs": [
     {
       "id": "game",
@@ -11,12 +11,12 @@
     }
   ],
   "start": {
-    "program": ["SuperOdysseyRecomp.exe", "Super.Odyssey.PC.Recomp-linux-x86_64.AppImage"],
+    "program": ["SuperOdysseyRecomp.exe", "Super.Odyssey.PC.Recomp.SMOO-linux-x86_64.AppImage"],
     "args": ["--play"],
     "env": { "ODYSSEY_NO_UPDATE_CHECK": "1" }
   },
   "prepare": {
-    "program": ["SuperOdysseyRecomp.exe", "Super.Odyssey.PC.Recomp-linux-x86_64.AppImage"],
+    "program": ["SuperOdysseyRecomp.exe", "Super.Odyssey.PC.Recomp.SMOO-linux-x86_64.AppImage"],
     "args": ["--prepare", "--game={input:game}"],
     "label": "Copying your game files and building the game code for this PC",
     "done": ["{data}/setup-done.txt"],
@@ -25,22 +25,22 @@
   "saves": [
     "{data}/save",
     "{install}/save",
-    "{local}/super-odyssey-pc-recomp/save"
+    "{local}/super-odyssey-pc-recomp-smoo/save"
   ],
   "folders": {
     "game": [
       { "path": "{install}/extracted", "if": "{install}/extracted/exefs/main" },
-      { "path": "{local}/super-odyssey-pc-recomp/extracted", "if": "{local}/super-odyssey-pc-recomp/extracted/exefs/main" },
+      { "path": "{local}/super-odyssey-pc-recomp-smoo/extracted", "if": "{local}/super-odyssey-pc-recomp-smoo/extracted/exefs/main" },
       { "path": "{data}/extracted" }
     ],
     "saves": [
       { "path": "{install}/save", "if": "{install}/extracted/exefs/main" },
-      { "path": "{local}/super-odyssey-pc-recomp/save", "if": "{local}/super-odyssey-pc-recomp/extracted/exefs/main" },
+      { "path": "{local}/super-odyssey-pc-recomp-smoo/save", "if": "{local}/super-odyssey-pc-recomp-smoo/extracted/exefs/main" },
       { "path": "{data}/save" }
     ],
     "logs": [
       { "path": "{install}", "if": "{install}/extracted/exefs/main" },
-      { "path": "{local}/super-odyssey-pc-recomp", "if": "{local}/super-odyssey-pc-recomp/extracted/exefs/main" },
+      { "path": "{local}/super-odyssey-pc-recomp-smoo", "if": "{local}/super-odyssey-pc-recomp-smoo/extracted/exefs/main" },
       { "path": "{data}" }
     ]
   },
@@ -49,7 +49,7 @@
       "format": "ini",
       "file": [
         { "path": "{install}/settings.ini", "if": "{install}/extracted/exefs/main" },
-        { "path": "{local}/super-odyssey-pc-recomp/settings.ini", "if": "{local}/super-odyssey-pc-recomp/extracted/exefs/main" },
+        { "path": "{local}/super-odyssey-pc-recomp-smoo/settings.ini", "if": "{local}/super-odyssey-pc-recomp-smoo/extracted/exefs/main" },
         { "path": "{data}/settings.ini" }
       ]
     }
