@@ -627,10 +627,10 @@ endif
 # (CODEMOD_TEST_RELEASE).
 SMOO_RELEASE ?=
 CODEMOD_TEST_SRC := tests/codemod_test.c
-CODEMOD_TEST_LIBS := runtime/codemod.c runtime/codemod_modules.c runtime/mods.c
+CODEMOD_TEST_LIBS := runtime/codemod.c runtime/codemod_modules.c runtime/mods.c runtime/code_patches.c
 CODEMOD_TEST := $(B)/test_codemod$(if $(filter windows,$(PLATFORM)),.exe)
 $(CODEMOD_TEST): $(CODEMOD_TEST_SRC) $(CODEMOD_TEST_LIBS) runtime/codemod.h runtime/mods.h runtime/rt.h \
-		runtime/gamelib.h runtime/paths.h runtime/platform.h runtime/settings.h $(HLE_FUNCS_SRCS) Makefile
+		runtime/code_patches.h runtime/gamelib.h runtime/paths.h runtime/platform.h runtime/settings.h $(HLE_FUNCS_SRCS) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Wno-unused-result -Iruntime -Iruntime/nvn $(OSFLAGS) \
 		-DHLE_FUNCS_HASH=0x$(if $(strip $(HLE_FUNCS_HASH)),$(HLE_FUNCS_HASH),$(error HLE_FUNCS_HASH: $(HLE_FUNCS_PY) tools/hle_funcs.py --hash runtime printed nothing))ull \

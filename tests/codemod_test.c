@@ -107,6 +107,12 @@ const char *gamelib_id(void) {
     return e && *e ? e : "testbuild";
 }
 
+// ---- runtime/code_patches.c's decompressor (runtime/loader.c's), for the patched copy of main: not made here
+size_t rt_lz4_decompress(const uint8_t *src, size_t srclen, uint8_t *dst, size_t dstlen) {
+    (void)src, (void)srclen, (void)dst, (void)dstlen;
+    return 0;
+}
+
 // ---- runtime/settings.h's mods' switches: in memory (nothing is saved)
 static char g_off[8][512];
 static int g_noff;
