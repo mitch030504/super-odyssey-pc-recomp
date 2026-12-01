@@ -393,6 +393,26 @@ $(SSL_TRACE_TEST): tests/ssl_trace_test.c runtime/services/ssl.c runtime/ipc.c r
 test-ssl-trace: $(SSL_TRACE_TEST)
 	$(SSL_TRACE_TEST)
 
+# The host-folder filesystem (runtime/services/fs.c: fsp-srv's IFile / IDirectory on the SD card and save data):
+# tests/fs_hostfs_test.c drives service_lookup's fsp-srv entry on a temporary folder - an object's last guest reference
+# (runtime/ipc.c service_release -> on_close) must close its host fd / DIR, or Windows can't delete a file still open
+# (SMOO-Plus' settings.byml) and a session leaks one fd per file. POSIX host (/proc/self/fd, fcntl); no game files.
+.PHONY: test-fs-hostfs
+ifeq ($(PLATFORM),windows)
+test-fs-hostfs:
+	@echo "test-fs-hostfs: a POSIX host (a temporary folder, /proc/self/fd)"; exit 2
+else
+FS_HOSTFS_TEST := $(B)/test_fs_hostfs
+$(FS_HOSTFS_TEST): tests/fs_hostfs_test.c runtime/services/fs.c runtime/ipc.c runtime/ipc.h runtime/kernel.h \
+		runtime/hle.h runtime/rt.h runtime/cpu.h runtime/platform.h runtime/mods.h runtime/codemod.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-o $@ tests/fs_hostfs_test.c runtime/services/fs.c runtime/ipc.c -lpthread
+
+test-fs-hostfs: $(FS_HOSTFS_TEST)
+	$(FS_HOSTFS_TEST)
+endif
+
 # The account nickname setting (runtime/settings.c settings_player_name; the menu's Mods tab, Player name):
 # tests/settings_player_name_test.c includes settings.c itself (its read-once values started over between checks) -
 # the 32-byte UTF-8 cut, ODYSSEY_PLAYER_NAME > the setting > Link, the ini line's round trip. Writes in a temporary folder.
