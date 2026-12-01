@@ -123,6 +123,9 @@ typedef struct {
     // Extra actions (Controls, "click, then press" - runtime/hle/bindings.c bind_action_*; #62, #73, #123): a controller
     // button (PADB_*, -1 none) and a key / mouse button (0 none) each. A button or key given to one of them no longer
     // also presses the game button it is bound to.
+    int up_pad, up_key;
+    int down_pad, down_key;  // the down throw (#145): a downward flick - the game takes it from two Joy-Cons only
+    int controller_style;    // what the game is told player 1 holds: 0 auto, 1 a Pro Controller, 2 two Joy-Cons (#145)      // the up throw (#145): an upward flick of the controller (hle/input.c)
     int spin_pad, spin_key;  // the spin throw: the left stick turned a full circle and the throw pressed (hle/input.c)
     int shot_pad, shot_key;  // a screenshot of the window, saved as a PNG in the screenshots folder (platform)
     int walk_pad, walk_key;  // the walk modifier (#196): held, the left stick is held to walk_speed % of a full tilt (hle/input.c)
@@ -147,6 +150,9 @@ typedef struct {
     int stick_deadzone_l, stick_deadzone_r;
     int stick_range_l, stick_range_r;
     int motion_gyro_sens;      // percent, 25..400: the gyro's turn rates as the game gets them (aiming with motion)
+    bool dsu;            // motion from a DSU (cemuhook) server instead of the controller's own (#156: hle/dsu.c)
+    char dsu_host[64];   // its address (default 127.0.0.1)
+    int dsu_port, dsu_slot;  // its port (26760) and the controller slot read (0-3)
     int shake_homing;    // the shake key / button: 0 shakes while held (as the Switch), 1 a homing throw (#137)
     int motion_shake_threshold;  // tenths of a G, 0..20: smaller jolts than this are not passed on (rumble, #107)
     bool mouse_camera;   // the mouse turns the camera (the right stick; the pointer is held in the window while playing)

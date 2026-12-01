@@ -22,6 +22,7 @@
 #include "../kernel.h"
 #include "../nvn/kbprompts.h"
 #include "motion_gate.h"
+#include "dsu.h"
 #include "../switch2.h"
 
 enum {
@@ -42,6 +43,7 @@ static _Atomic bool walk_pad_down;   // (the walk modifier's controller button, 
 static _Atomic uint64_t shake_inject_until_ns;  // (Homing throw: fill_state -> the motion history, a short shake)
 static _Atomic bool spin_pad_pressed, shot_pad_pressed;  // (the spin throw's / screenshot's button pressed: -> fill_state)
 static _Atomic bool spin_key_pressed, shot_key_pressed;  // (their keys / mouse buttons)
+static _Atomic bool up_pad_pressed, up_key_pressed, down_pad_pressed, down_key_pressed;  // (the up throw's button / key pressed: -> fill_state)
 static SDL_Gamepad *pad;
 // ---- The Steam Deck's gyro with Steam Input on (#68, #89, #100). Steam gives the game its virtual controller
 // (0x28de/0x11ff: buttons and sticks as the player set them up in Steam) and hides the Deck's own controller
@@ -170,8 +172,14 @@ static void recompute_keyboard(void) {
     key_rx = (game_key(g_bind_key[BIND_RS_RIGHT]) - game_key(g_bind_key[BIND_RS_LEFT])) * 32767;
     key_ry = (game_key(g_bind_key[BIND_RS_UP]) - game_key(g_bind_key[BIND_RS_DOWN])) * 32767;
     // the spin throw's and screenshot's keys: their presses (taken by fill_state)
-    static bool spin_was, shot_was;
-    bool spin = bound_key(g_settings.spin_key), shot = bound_key(g_settings.shot_key);
+    static bool spin_was, shot_was, up_was;
+    bool spin = bound_key(g_settings.spin_key), shot = bound_key(g_settings.shot_key), up = bound_key(g_settings.up_key);
+    if (up && !up_was) atomic_store(&up_key_pressed, true);
+    up_was = up;
+    static bool down_was;
+    bool down = bound_key(g_settings.down_key);
+    if (down && !down_was) atomic_store(&down_key_pressed, true);
+    down_was = down;
     if (spin && !spin_was) atomic_store(&spin_key_pressed, true);
     if (shot && !shot_was) atomic_store(&shot_key_pressed, true);
     spin_was = spin, shot_was = shot;
@@ -639,12 +647,14 @@ static void note_style(void) {
         const char *e = getenv("ODYSSEY_PAD_STYLE");
         env = !e ? -1 : !strcmp(e, "dual") ? 4 : 1;
     }
-    uint32_t st = env >= 0 ? (uint32_t)env
+    // (Controls > Controller type, #145: Two Joy-Cons for the down throw and the Joy-Con pictures with any controller)
+    uint32_t st = env >= 0 ? (uint32_t)env : g_settings.controller_style == 2 ? 4u : g_settings.controller_style == 1 ? 1u
                 : pad && SDL_GetGamepadType(pad) == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR ? 4u : 1u;
     if (st == atomic_exchange(&pad_style, st)) return;
     LOG("[input] the game sees %s\n", st == 4 ? "a pair of Joy-Cons" : "a Pro Controller");
     input_cappy_style_changed();
 }
+void input_controller_style_changed(void) { note_style(); }  // (the menu, Controller type)
 static void note_family(void) {
     int f = input_controller_family(pad);
     if (f != pad_family) LOG("[input] button prompts: %s controller\n", f == 1 ? "Xbox" : f == 2 ? "PlayStation" : "Nintendo / other");
@@ -689,6 +699,19 @@ static struct {
          .gate.last = {[2] = -1, [9] = 1, [13] = 1, [17] = 1}};
 
 #define MOTION_TICK_NS 5000000ull  // (200 Hz, as the Switch's)
+// The Shake button / key shaking now (or a homing throw's short shake). While it does, the motion states come from the
+// game's clock alone, 200 a second as without a gyro: with a gyro controller they came at the sensor's clock, in its
+// Bluetooth bursts, mixed with the game's clock whenever the sensor went quiet for 20 ms - one counter flipped the shake
+// every third state of either, so the 15 ms rhythm the game takes for a spin came out uneven (#204: the spin 20% of the
+// time; #168: holding it rolled less and less). Without a gyro (the clock that worked) nothing changes.
+static _Atomic uint64_t flick_inject_until_ns;  // (the spin throw button: a sideways flick until then - motion_push)
+static _Atomic uint64_t upflick_inject_until_ns;  // (the up throw button: an upward flick until then)
+static _Atomic uint64_t downflick_inject_until_ns;  // (the down throw button: a downward flick until then)
+static bool shake_held(uint64_t now) {
+    return (!g_settings.shake_homing && (atomic_load(&shake_pad_down) || bound_key(g_settings.motion_shake_key))) ||
+           now < atomic_load(&shake_inject_until_ns) || now < atomic_load(&flick_inject_until_ns) ||
+           now < atomic_load(&upflick_inject_until_ns) || now < atomic_load(&downflick_inject_until_ns);
+}
 // One 5 ms state into the history (motion_lock held): the readings now, through the menu gate, or the shake
 static void motion_push(uint64_t now) {
     float f[18] = {0};
@@ -768,12 +791,39 @@ static void motion_push(uint64_t now) {
     // with or without a gyro, and with Motion controls off.
     // (Homing throw - Controls, shake_homing, #137: the button and key don't shake by themselves; fill_state throws
     // Cappy and then asks for a short shake here, which with Cappy out is the homing attack)
-    bool held = (!g_settings.shake_homing && (atomic_load(&shake_pad_down) || bound_key(g_settings.motion_shake_key))) ||
-                now < atomic_load(&shake_inject_until_ns);
+    bool held = shake_held(now);
     if (held && !menu_input_captured()) {
+        // The game's motion (al::JoyPadAccelPoseAnalyzer, 1.0.0 0x8656e0): a swing is the acceleration's rise, gravity
+        // taken out through the controller's pose; its direction - which throw it is - is the turn rate averaged over
+        // six states, (-y, -x) turned by the pose's roll (calcHistory 0x864b80, PlayerInput::getSwingThrowDir /
+        // isThrowTypeLeftRight / isThrowTypeRolling): a turn about y is sideways (the spin throw), about x up / down,
+        // none at all a plain throw. The shake turned about z only, its sign flipping every 15 ms - a direction of zero:
+        // mostly plain throws, a spin only when the real gyro's noise tipped it (#204, #145), and the real pose (how the
+        // controller was held) turned it into an up throw. Now the pose is held at rest while it shakes, and the spin
+        // throw button flicks: the same shake (the swing), turning steadily about y.
+        // (the Shake button too: with Cappy on Mario's head a shake is the spin throw #204 expected; out, the homing
+        // attack, and held while rolling, the rolls - neither asks for a direction. ODYSSEY_SHAKE_TURN_Z=1: about z, as before)
+        static int turn_z = -1;
+        if (turn_z < 0) turn_z = getenv("ODYSSEY_SHAKE_TURN_Z") && atoi(getenv("ODYSSEY_SHAKE_TURN_Z"));
+        bool flick = now < atomic_load(&flick_inject_until_ns) || !turn_z;
+        // (the up throw button, #145: the same swing turning about x - up / down; ODYSSEY_UP_TURN=<rate>: its rate, tests)
+        static float up_turn = 0;
+        if (up_turn == 0) up_turn = getenv("ODYSSEY_UP_TURN") ? (float)atof(getenv("ODYSSEY_UP_TURN")) : 4.0f;  // (tested: +4 Cappy straight up; -4 a spin)
+        // (the down throw button: the other way about x - the game's down throw, from two Joy-Cons only: tested,
+        // -4 with ODYSSEY_PAD_STYLE=dual threw Cappy down to roll on the ground; as a Pro Controller, a spin)
+        bool downflick = now < atomic_load(&downflick_inject_until_ns);
+        bool upflick = !downflick && now < atomic_load(&upflick_inject_until_ns);
         bool flip = (mot.shake_ticks++ / 3) & 1;
         f[0] = 0, f[1] = flip ? 3.5f : -3.5f, f[2] = -1;
-        f[3] = 0, f[4] = 0, f[5] = flip ? 1.5f : -1.5f;
+        f[3] = upflick ? up_turn : downflick ? -up_turn : 0, f[4] = upflick || downflick ? 0 : flick ? 4.0f : 0,
+        f[5] = upflick || downflick || flick ? 0 : flip ? 1.5f : -1.5f;
+        static int keep_pose = -1;  // (ODYSSEY_SHAKE_KEEP_POSE=1: the real pose kept, as before)
+        if (keep_pose < 0) keep_pose = getenv("ODYSSEY_SHAKE_KEEP_POSE") && atoi(getenv("ODYSSEY_SHAKE_KEEP_POSE"));
+        if (!keep_pose) {
+            f[6] = f[7] = f[8] = 0;
+            for (int i = 0; i < 9; i++) f[9 + i] = i % 4 == 0 ? 1.0f : 0.0f;
+            f[10] = 1e-6f, f[12] = -1e-6f;  // (exactly the identity reads as "no data": see above)
+        }
     } else mot.shake_ticks = 0;
     mot.hist_head = (mot.hist_head + 1) % 32;
     memcpy(mot.hist[mot.hist_head].f, f, sizeof f);
@@ -875,9 +925,39 @@ static void rotate_dir(float *R, const float w[3]) {
     memcpy(R, o, sizeof o);
 }
 
+// Motion from a DSU server (#156, hle/dsu.c): its samples arrive as sensor events from DSU_JOYSTICK_ID. The first one
+// makes it the motion source (the controller's own sensors switched off); SDL_SENSOR_INVALID from it (the server quiet
+// for a second, or the setting off) gives the controller's own back (motion_open).
+static void motion_use_dsu(void) {
+    if (motion_src_id && motion_src_id != DSU_JOYSTICK_ID) {
+        SDL_Gamepad *g = SDL_GetGamepadFromID(motion_src_id);
+        if (g) SDL_SetGamepadSensorEnabled(g, SDL_SENSOR_ACCEL, false), SDL_SetGamepadSensorEnabled(g, SDL_SENSOR_GYRO, false);
+    }
+    motion_src_id = DSU_JOYSTICK_ID;
+    pthread_mutex_lock(&motion_lock);
+    mot.on = true;
+    memset(mot.accel, 0, sizeof mot.accel);
+    mot.accel[2] = -1;
+    memset(mot.gyro, 0, sizeof mot.gyro);
+    memset(mot.angle, 0, sizeof mot.angle);
+    static const float id[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    memcpy(mot.dir, id, sizeof id);
+    mot.gyro_ns = 0;
+    motion_gate_init(&mot.gate);
+    memset(&mot.bias, 0, sizeof mot.bias);
+    memcpy(mot.bias.bias, g_settings.motion_gyro_bias, sizeof mot.bias.bias);
+    motion_gate_settle(&mot.gate, plat_now_ns());
+    mot.has_gyro = true;
+    memset(mot.err_i, 0, sizeof mot.err_i);
+    mot.tick_sensor_ns = 0;
+    pthread_mutex_unlock(&motion_lock);
+    LOG("[input] motion: from the DSU server\n");
+}
+
 static void motion_event(const SDL_GamepadSensorEvent *e) {
-    if (!pad || !motion_src_id || motion_src_id != e->which) return;
-    if (e->sensor == SDL_SENSOR_ACCEL && motion_src_id != SDL_GetGamepadID(pad) && !e->data[0] && !e->data[1] && !e->data[2])
+    bool dsu = e->which == DSU_JOYSTICK_ID;
+    if ((!pad && !dsu) || !motion_src_id || motion_src_id != e->which) return;
+    if (!dsu && e->sensor == SDL_SENSOR_ACCEL && motion_src_id != SDL_GetGamepadID(pad) && !e->data[0] && !e->data[1] && !e->data[2])
         steam_deck_imu_on();  // (the Deck's own controller under Steam Input, its sensor switched off by Steam)
     const float G = SDL_STANDARD_GRAVITY, TURN = 6.28318531f;
     pthread_mutex_lock(&motion_lock);
@@ -937,7 +1017,10 @@ static void motion_event(const SDL_GamepadSensorEvent *e) {
         // the 200 Hz history at the sensor's clock: the states due up to this sample, with what it reads
         if (!mot.tick_sensor_ns || t < mot.tick_sensor_ns - MOTION_TICK_NS || t - mot.tick_sensor_ns > 100000000ull)
             mot.tick_sensor_ns = t;
-        for (int n = 0; mot.tick_sensor_ns <= t && n < 32; n++, mot.tick_sensor_ns += MOTION_TICK_NS) motion_push(host_now);
+        // (while the Shake button / key shakes, the states come from the game's clock alone - hid_sixaxis_states, as
+        // without a gyro: see shake_held)
+        if (shake_held(host_now)) mot.tick_sensor_ns = t;
+        else for (int n = 0; mot.tick_sensor_ns <= t && n < 32; n++, mot.tick_sensor_ns += MOTION_TICK_NS) motion_push(host_now);
     }
     static int log = -1;  // ODYSSEY_LOG_MOTION=1: the readings once a second
     static uint64_t logged;
@@ -1006,7 +1089,7 @@ HLE_FUNC("_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19
     // in one burst: within 20 ms these states were filled at the game's clock between its reports, a repeat of the
     // last reading, and aiming with it stuttered. Its reports carry their own times, so it gets 60 ms.)
     uint64_t live_ns = motion_src_id && switch2_owns(motion_src_id) ? 60000000ull : 20000000ull;
-    bool sensor_live = live && mot.has_gyro && mot.last_push_ns && now - mot.last_push_ns < live_ns;
+    bool sensor_live = live && mot.has_gyro && mot.last_push_ns && now - mot.last_push_ns < live_ns && !shake_held(now);
     if (!sensor_live) {
         uint64_t prev = mot.last_push_ns;
         uint64_t due = prev && now > prev ? (now - prev) / MOTION_TICK_NS : 1;
@@ -1093,6 +1176,7 @@ static void use_pad(SDL_Gamepad *p) {
 void input_cappy_test_primary(uint32_t id) { use_pad(SDL_GetGamepadFromID(id)); }
 
 void input_handle_event(const SDL_Event *e) {
+    dsu_start();  // (the DSU client's thread, once: it waits while the setting is off)
     if (input_cappy_event(e)) return;
     static bool scanned;  // pads present at startup: their ADDED event may have gone to the start screen's loop
     if (!scanned) {
@@ -1148,6 +1232,10 @@ void input_handle_event(const SDL_Event *e) {
         recompute_pad();
         break;
     case SDL_EVENT_GAMEPAD_SENSOR_UPDATE:
+        if (e->gsensor.which == DSU_JOYSTICK_ID) {  // (hle/dsu.c)
+            if (e->gsensor.sensor == SDL_SENSOR_INVALID) { if (motion_src_id == DSU_JOYSTICK_ID) motion_open(); break; }
+            if (motion_src_id != DSU_JOYSTICK_ID) motion_use_dsu();
+        }
         motion_event(&e->gsensor);
         break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
@@ -1164,6 +1252,8 @@ void input_handle_event(const SDL_Event *e) {
             // (an extra action's button: its press, caught even if released before the game's next read)
             if (e->gbutton.button == g_settings.spin_pad) atomic_store(&spin_pad_pressed, true);
             if (e->gbutton.button == g_settings.shot_pad) atomic_store(&shot_pad_pressed, true);
+            if (e->gbutton.button == g_settings.up_pad) atomic_store(&up_pad_pressed, true);
+            if (e->gbutton.button == g_settings.down_pad) atomic_store(&down_pad_pressed, true);
         }
         // Fall through to refresh the live state and sticks.
     case SDL_EVENT_GAMEPAD_AXIS_MOTION: case SDL_EVENT_GAMEPAD_BUTTON_UP:
@@ -1677,7 +1767,10 @@ static void fill_state(Cpu *c) {
         static int spin_stick = -1;
         if (spin_stick < 0) spin_stick = getenv("ODYSSEY_SPIN_STICK") && atoi(getenv("ODYSSEY_SPIN_STICK"));
         if (spin_press && !menu && !spin_stick) {
-            atomic_store(&shake_inject_until_ns, plat_now_ns() + 250000000ull);
+            // (a sideways flick, not a shake: see motion_push. ODYSSEY_SPIN_SHAKE=1: the shake, as 1.0.9)
+            static int spin_shake = -1;
+            if (spin_shake < 0) spin_shake = getenv("ODYSSEY_SPIN_SHAKE") && atoi(getenv("ODYSSEY_SPIN_SHAKE"));
+            atomic_store(spin_shake ? &shake_inject_until_ns : &flick_inject_until_ns, plat_now_ns() + 250000000ull);
             spin_press = false;
         }
         if (spin_press && !menu && (!spin_at || tick + 1 - spin_at > 24)) spin_at = tick + 1;
@@ -1688,6 +1781,10 @@ static void fill_state(Cpu *c) {
             if (dt >= 10) b |= 1ull << BTN_Y;
         }
         if (atomic_exchange(&shot_pad_pressed, false) | atomic_exchange(&shot_key_pressed, false)) input_screenshot();
+        if ((atomic_exchange(&up_pad_pressed, false) | atomic_exchange(&up_key_pressed, false)) && !menu)
+            atomic_store(&upflick_inject_until_ns, plat_now_ns() + 250000000ull);
+        if ((atomic_exchange(&down_pad_pressed, false) | atomic_exchange(&down_key_pressed, false)) && !menu)
+            atomic_store(&downflick_inject_until_ns, plat_now_ns() + 250000000ull);
         // Homing throw (Controls "Shake button and key", #137): a press throws Cappy (Y for 5 updates) and, 16 updates
         // later with Cappy out, shakes the controller for 250 ms - the homing attack. A shake while Cappy sits on
         // Mario's head is the game's spin throw, which the key gave whenever pressed before (tested: any axis, with or

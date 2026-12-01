@@ -1879,9 +1879,28 @@ static bool built(_Atomic int *state, Prog *p) {
             (unsigned long long)renderer_present_count());
     if (s == 0 && (sync_shaders() || g_draw_must_wait)) {
         uint64_t t0 = plat_now_ns();
+        // A frame's draws wait 300 ms at most between them (#210): a build that takes longer - a library the driver
+        // compiles, ~3 s each on RTX 50-series cards - leaves its draw out of this frame instead of holding the picture
+        // (each draw waited up to 10 s). ODYSSEY_BUILD_WAIT_MS=<ms> a frame (10000: as before).
+        static uint64_t budget_frame = ~0ull, budget_used_ns;
+        static double budget_ms = -1;
+        if (budget_ms < 0) { const char *e = getenv("ODYSSEY_BUILD_WAIT_MS"); budget_ms = e ? atof(e) : 300.0; }
+        uint64_t fr = renderer_present_count();
+        if (fr != budget_frame) budget_frame = fr, budget_used_ns = 0;
+        uint64_t budget_ns = (uint64_t)(budget_ms * 1e6);
+        uint64_t limit = budget_used_ns < budget_ns ? budget_ns - budget_used_ns : 0;
+        if (limit > 10000000000ull) limit = 10000000000ull;
         kernel_block_begin();  // (the core's other threads run meanwhile: loading)
         atomic_store(&g_wait_prog, (uintptr_t)p), atomic_store(&g_wait_since, t0);  // (stall_watch)
-        while ((s = atomic_load(state)) == 0 && plat_now_ns() - t0 < 10000000000ull) SDL_DelayNS(200000);
+        while ((s = atomic_load(state)) == 0 && plat_now_ns() - t0 < limit) SDL_DelayNS(200000);
+        budget_used_ns += plat_now_ns() - t0;
+        if (s == 0) {
+            atomic_store(&g_frame_incomplete, true);  // (this frame isn't shown: the window keeps the last one, as above)
+            if (p) remember_frame_hold(p);
+            static int n;
+            if (n++ < 8) LOG("[shtime] frame %llu: a draw's build still running after the frame's %.0f ms wait: drawn when ready\n",
+                             (unsigned long long)fr, budget_ms);
+        }
         atomic_store(&g_wait_since, 0);
         if (plat_now_ns() - t0 >= 1000000000ull) wait_report(p, (plat_now_ns() - t0) / 1e6, s);
         if (shader_time_ms() >= 0 && (plat_now_ns() - t0) / 1e6 >= shader_time_ms())
@@ -3329,6 +3348,12 @@ static VkPipelineLayout make_layout(Prog *p, int nsets, VkShaderStageFlags s0, V
                                      .pSetLayouts = p->set_layout, .pushConstantRangeCount = nsets > 1, .pPushConstantRanges = &pc};
     VkPipelineLayout l;
     VK_CHECK(vkCreatePipelineLayout(g_vk.dev, &ci, NULL, &l));
+    {   // (validation runs: the layer names the program in its messages)
+        extern void vk_debug_name(VkObjectType type, uint64_t handle, const char *name);
+        char nm[64];
+        snprintf(nm, sizeof nm, "layout vs=%llx fs=%llx", (unsigned long long)p->code[0], (unsigned long long)p->code[1]);
+        vk_debug_name(VK_OBJECT_TYPE_PIPELINE_LAYOUT, (uint64_t)l, nm);
+    }
     return l;
 }
 
@@ -4159,7 +4184,16 @@ static void prog_need(Prog *p) {
     t_build_here = true;
     if (atomic_load(&p->step) == PSTEP_TRANSLATE) translate_program(p);  // (a huge one goes on off-thread from there)
     if (atomic_load(&p->step) == PSTEP_COMPILE && !p->huge) compile_program(p);
-    if (atomic_load(&p->step) == PSTEP_LIBS && !p->huge) build_libs(p);
+    // The libraries the driver has saved are taken here; one it must compile goes to a worker - the draw waits for it
+    // within the frame's budget (built). Compiled here, one after another, a scene's first frame stood 41 s on an
+    // RTX 5070 Ti (#210: 18 libraries, ~3 s each on RTX 50-series drivers; the workers make them side by side).
+    // ODYSSEY_SYNC_LIBS_HERE=1: compiled here, as before.
+    static int libs_here = -1;
+    if (libs_here < 0) libs_here = getenv("ODYSSEY_SYNC_LIBS_HERE") && atoi(getenv("ODYSSEY_SYNC_LIBS_HERE"));
+    if (atomic_load(&p->step) == PSTEP_LIBS && !p->huge) {
+        if (libs_here) build_libs(p);
+        else if (!libs_from_cache(p)) prog_urge(p);
+    }
     t_build_here = false;
 }
 
@@ -5068,10 +5102,10 @@ static bool lib_key(VkGraphicsPipelineCreateInfo *pi, VkGraphicsPipelineLibraryF
 
 // (by the library's content - its shader, the layout, the state - not the program's: one file serves every program with
 // that library, as shader_lib shares it in memory; the layout from the program's reflection)
-static void slib_key(const Prog *p, bool frag, int fill, uint64_t k[3]);
+static void pbin_key(const Prog *p, bool frag, int fill, uint64_t k[3]);
 static void pbin_path(char *out, size_t n, const Prog *p, bool frag, int fill, const VkPipelineBinaryKeyKHR *driver_key) {
     uint64_t k[3];
-    slib_key(p, frag, fill, k);
+    pbin_key(p, frag, fill, k);
     uint64_t hash = hash_words(0x9e3779b97f4a7c15ull ^ 2, k, sizeof k);
     if (driver_key) {
         hash = hash_words(hash, pbin_global.key, pbin_global.keySize);
@@ -5225,7 +5259,7 @@ static bool lib_save_binary(const Prog *p, VkPipeline lib, bool frag, int fill, 
 // is compiled once more in the background with the capture bit and saved as a binary (a low-priority worker; the
 // driver's own shader cache makes that 3-8 ms each; at most 640 a run). ODYSSEY_PBIN_MIGRATE=0: off.
 static VkPipeline shader_lib_make(Prog *p, bool frag, int fill, bool cached_only, bool capture_only);
-static void slib_key(const Prog *p, bool frag, int fill, uint64_t k[3]);
+static void pbin_key(const Prog *p, bool frag, int fill, uint64_t k[3]);
 typedef struct { Prog *p; bool frag; int fill; } PbinMigrate;
 static void pbin_migrate_job(void *arg) {
     PbinMigrate *m = arg;
@@ -5238,7 +5272,7 @@ static void pbin_migrate(Prog *p, bool frag, int fill) {
     if (on < 0) on = !getenv("ODYSSEY_PBIN_MIGRATE") || atoi(getenv("ODYSSEY_PBIN_MIGRATE")) != 0;
     if (!on || g_vk.headless) return;
     uint64_t k[3];
-    slib_key(p, frag, fill, k);
+    pbin_key(p, frag, fill, k);
     uint64_t h = hash_words(0x51ed270b27f3a6c1ull, k, sizeof k) | 1;
     static uint64_t seen[640];
     static int nseen;
@@ -5361,6 +5395,12 @@ static VkPipeline shader_lib_make(Prog *p, bool frag, int fill, bool cached_only
                     p->code[1], t0);
     // (a library the driver found in the game's pipeline cache counts as "from cache", as a cached_only one: they were all
     // "compiled" before - 1,456 in a new player's opening that were cache hits, 2026-11-24)
+    {   // ODYSSEY_TEST_LIB_DELAY_MS=<ms> (tests): each library the driver compiles takes this much longer - an RTX 50-series
+        // driver's ~3 s on a fast PC (#210)
+        static double delay = -1;
+        if (delay < 0) delay = getenv("ODYSSEY_TEST_LIB_DELAY_MS") ? atof(getenv("ODYSSEY_TEST_LIB_DELAY_MS")) : 0;
+        if (delay > 0 && lib && !capture_only && !cached_only && !t_lib_hit && !g_vk.headless) SDL_DelayNS((uint64_t)(delay * 1e6));
+    }
     if (!capture_only) build_census(p, cached_only || (lib && t_lib_hit) ? 2 : 1, t0);
     return lib;
 }
@@ -5377,10 +5417,26 @@ static pthread_mutex_t slib_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t slib_cv = PTHREAD_COND_INITIALIZER;
 static _Atomic uint32_t stat_lib_shared;
 uint32_t vk_libs_shared_take(void) { return atomic_exchange(&stat_lib_shared, 0); }  // (the stats line)
+// The layout part of the key. For sharing in memory (slib_key): every binding's set, number and type in order. The old
+// one - a sum - is linear in the binding numbers: a vertex shader's uniform buffers 6 and 15 summed as 7 and 14 do, so
+// two programs whose layouts differed shared a library, and a pipeline linked libraries made with differently defined
+// layouts - invalid (the validation layer: "differently defined VkPipelineLayout at pSetLayouts[0]", 5 in a minute of
+// Cap Kingdom; 0 with this key). The preparation makes every program's own libraries, so the ones no longer shared are
+// in the pipeline cache already. The saved binaries keep their names from the sum (pbin_key): their files stay found.
+// ODYSSEY_OLD_SLIB_KEY=1: the sum for sharing too, as before.
+static void slib_key_as(const Prog *p, bool frag, int fill, uint64_t k[3], bool sum);
 static void slib_key(const Prog *p, bool frag, int fill, uint64_t k[3]) {
-    uint64_t lay = 0;  // (the layout's content in any order: every binding's set, number and type)
-    for (int i = 0; i < p->nbinds; i++)
-        lay += (((uint64_t)p->binds[i].set << 40 | (uint64_t)p->binds[i].binding << 8 | (uint64_t)p->binds[i].type) + 1) * 0x9E3779B97F4A7C15ull;
+    static int old = -1;
+    if (old < 0) old = getenv("ODYSSEY_OLD_SLIB_KEY") && atoi(getenv("ODYSSEY_OLD_SLIB_KEY"));
+    slib_key_as(p, frag, fill, k, old);
+}
+static void pbin_key(const Prog *p, bool frag, int fill, uint64_t k[3]) { slib_key_as(p, frag, fill, k, true); }
+static void slib_key_as(const Prog *p, bool frag, int fill, uint64_t k[3], bool old) {
+    uint64_t lay = old ? 0 : 0xcbf29ce484222325ull;
+    for (int i = 0; i < p->nbinds; i++) {
+        uint64_t e = (uint64_t)p->binds[i].set << 40 | (uint64_t)p->binds[i].binding << 8 | (uint64_t)p->binds[i].type;
+        lay = old ? lay + (e + 1) * 0x9E3779B97F4A7C15ull : (lay ^ e) * 0x100000001b3ull;
+    }
     k[0] = p->spv_key[frag ? 1 : 0];
     k[1] = lay ^ (uint64_t)p->nbinds << 56;
     k[2] = (uint64_t)frag | (uint64_t)(fill & 1) << 1 | (uint64_t)p->huge << 2 | (uint64_t)(fill >> 1) << 3;  // (bit 3: depth clamp)
@@ -6404,7 +6460,12 @@ static bool link_pipeline(Pipe *pp);
 // (a worker's job: a pipeline from its program's libraries, else built whole - the huge shader's, off the render thread)
 static void link_or_build_pipeline(void *arg) {
     Pipe *pp = arg;
-    if (!(g_vk.gpl && link_pipeline(pp))) build_pipeline(pp);
+    bool linked = g_vk.gpl && link_pipeline(pp);
+    if (!linked) build_pipeline(pp);
+    static _Atomic int n;
+    if (pp->async_link && !pp->k.prog->huge && atomic_fetch_add(&n, 1) < 8)
+        LOG("[shader] program fs=%llx: its fill-mode %d pipeline %s on a worker (state %d)\n",
+            (unsigned long long)pp->k.prog->code[1], pp->k.poly_fill, linked ? "linked" : "built whole", atomic_load(&pp->state));
 }
 static bool link_pipeline(Pipe *pp) {
     PipeKey *k = &pp->k;

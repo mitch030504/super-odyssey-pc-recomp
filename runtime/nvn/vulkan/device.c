@@ -63,14 +63,49 @@ void vk_buffer_share(VkBufferCreateInfo *bi) {
 static SDL_Window *window;
 static atomic_bool ui_ready;
 static VkDebugUtilsMessengerEXT messenger;
+static struct { int32_t id; uint32_t count; bool error; char name[96]; } val_ids[256];  // (debug_cb)
+static int val_n;
+extern uint64_t renderer_present_count(void);
 
 // ================================================================== instance / device
 static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type,
                                                const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
     (void)type, (void)user;
-    static int n;
-    if (sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT && n++ < 500) LOG("[vk] %s\n", d->pMessage);
+    // Grouped by the layer's message ID: the first 5 of each in full, then counted (vk_validation_summary). Before,
+    // the first 500 messages in all - one repeated error every draw used them up in the first frame.
+    if (sev < VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) return VK_FALSE;
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    int i = 0;
+    while (i < val_n && val_ids[i].id != d->messageIdNumber) i++;
+    if (i == val_n && val_n < (int)(sizeof val_ids / sizeof *val_ids)) {
+        val_ids[val_n].id = d->messageIdNumber;
+        val_ids[val_n].error = sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT;
+        snprintf(val_ids[val_n].name, sizeof val_ids[val_n].name, "%s", d->pMessageIdName ? d->pMessageIdName : "?");
+        val_n++;
+    }
+    uint32_t seen = i < (int)(sizeof val_ids / sizeof *val_ids) ? ++val_ids[i].count : 0;
+    pthread_mutex_unlock(&lock);
+    if (seen <= 5) LOG("[vk] %s (#%u, frame %llu): %s\n", sev >= VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "ERROR" : "warning",
+                       seen, (unsigned long long)renderer_present_count(), d->pMessage);
     return VK_FALSE;
+}
+// (ODYSSEY_VK_VALIDATION) a name for an object, so the layer's messages say which one
+void vk_debug_name(VkObjectType type, uint64_t handle, const char *name) {
+    static PFN_vkSetDebugUtilsObjectNameEXT f;
+    if (!messenger || !handle) return;
+    if (!f) f = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(g_vk.inst, "vkSetDebugUtilsObjectNameEXT");
+    if (!f) return;
+    VkDebugUtilsObjectNameInfoEXT ni = {.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT, .objectType = type,
+                                        .objectHandle = handle, .pObjectName = name};
+    f(g_vk.dev, &ni);
+}
+// (ODYSSEY_VK_VALIDATION) every distinct message so far and how often - at the quit, and every 60 s
+void vk_validation_summary(void) {
+    if (!messenger) return;
+    LOG("[vk] validation: %d distinct messages\n", val_n);
+    for (int i = 0; i < val_n; i++)
+        LOG("[vk]   %s %6u x %s\n", val_ids[i].error ? "ERROR  " : "warning", val_ids[i].count, val_ids[i].name);
 }
 
 static bool has_ext(VkExtensionProperties *e, uint32_t n, const char *name);
@@ -531,8 +566,12 @@ static void create_device(void) {
     // Vulkan 1.3.215: #122) and the current one too (0.9.0 had it off on the legacy one only: #148, same address).
     // Left off on every Intel Windows driver: the shadow map clips casters past its range instead, as before 0.3.1.
     // ODYSSEY_DEPTH_CLAMP=1 / =0 still forces it on / off (exec.c).
+    // (#163, #199: with it left off in our pipelines only, 1.0.0 and 1.0.2 still crashed at the same address - in
+    // vkCmdBeginRendering of the game's first shadow-map pass, right after its nvnCommandBufferSetDepthClamp - on the
+    // legacy driver; the device's feature was still enabled. Now not enabled either.)
     if (g_vk.props.vendorID == 0x8086 && !getenv("ODYSSEY_DEPTH_CLAMP")) {
         g_vk.features_depth_clamp = false;
+        b->depthClamp = VK_FALSE;
         LOG("[vk] depth clamp: off on this Intel driver (Vulkan %u.%u.%u; Intel's Windows drivers crash with it)\n",
             VK_API_VERSION_MAJOR(g_vk.props.apiVersion), VK_API_VERSION_MINOR(g_vk.props.apiVersion), VK_API_VERSION_PATCH(g_vk.props.apiVersion));
     }
@@ -697,6 +736,9 @@ static _Atomic bool autosave_pcache;  // (this autosave writes the pipeline cach
 void vk_pipeline_recipes_save(void);
 void vk_pipeline_prewarm(bool build);
 static bool recovering_pipeline_cache;
+static bool prewarm_held;  // (the start-up warm-up held while a shader preparation is due: see vk_init's end)
+static bool prep_due_at_start;  // (vk_cache_crash_guard)
+bool vk_prepare_due(void);
 static _Atomic bool autosave_running;
 static _Atomic uint64_t autosave_ns;  // (how long the last one took: a big cache is saved less often)
 static void *autosave_thread(void *a) {
@@ -793,6 +835,9 @@ void vk_cache_crash_guard(void) {
         }
         if (d) closedir(d);
     }
+    // (asked before the marker below: with it written, prepare_due takes this start for one that ended early - the
+    // warm-up's hold, vk_init's end)
+    prep_due_at_start = !recovering_pipeline_cache && vk_prepare_due();
     mkdir("cache", 0755);
     FILE *f = fopen(CACHE_START_MARKER, "w");
     if (f) {
@@ -2437,6 +2482,7 @@ static void quick_exit_handler(void) {
     if (trace < 0) trace = getenv("ODYSSEY_VK_TRACE") != NULL;
     { extern void sampler_flush(void); sampler_flush(); }  // (a sampling session still going: written out)
     { extern void vk_census_report(void); if (!g_vk.headless) vk_census_report(); }
+    vk_validation_summary();  // (ODYSSEY_VK_VALIDATION: the distinct messages)
     if (trace) LOG("[vk] exit: waiting for the GPU\n");
     if (g_vk.dev) {
         vk_queue_lock();
@@ -2526,7 +2572,15 @@ void ui_window_init(void) {
     vk_shaders_init();
     if (!plat_configure_mode()) {  // (the configuration program draws no game: nothing to warm up)
         vk_shader_cache_migrate();  // (cache/spirv into cache/shaders.pack, in the background)
-        vk_pipeline_prewarm(!recovering_pipeline_cache);
+        // A shader preparation due: the start page prepares, then the game starts again in a new process (setup.mm
+        // restart_after_prep) - a warm-up here was for nothing, and on Windows this process waits for the new one with
+        // all it built: #206, a second "Super Odyssey PC Recomp" holding 3.2 GB beside the game (1,042 pipelines and
+        // 757 libraries, 51 s of compiles before the page showed). It waits for vk_prepare_before_start: run there
+        // if the game goes on in this process (Later, or no restart). ODYSSEY_PREWARM_BEFORE_PREP=1: at once, as before.
+        if (prep_due_at_start && !getenv("ODYSSEY_PREWARM_BEFORE_PREP")) {
+            prewarm_held = true;
+            LOG("[vk] warm-up held: a shader preparation is due (it runs if the game goes on in this process)\n");
+        } else vk_pipeline_prewarm(!recovering_pipeline_cache);
     }
     vk_start_ok();
 }
@@ -2775,7 +2829,18 @@ static void prep_seed(void) {
 }
 
 void vk_prepare_take_cache(void);  // (below)
+static void prepare_before_start(void);
 void vk_prepare_before_start(void) {
+    prepare_before_start();
+    // (the game goes on in this process - the start page's preparation would have started a new one: the warm-up held
+    // at the device's start runs now, with what the preparation made)
+    if (prewarm_held) {
+        prewarm_held = false;
+        LOG("[vk] the held warm-up runs now\n");
+        vk_pipeline_prewarm(!recovering_pipeline_cache);
+    }
+}
+static void prepare_before_start(void) {
     char key[64];
     if (!prepare_due(true, key)) return;
     prep_seed();
