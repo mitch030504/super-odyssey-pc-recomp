@@ -515,13 +515,13 @@ CODEGAME ?= extracted
 # (rtld.c, the kernel and the platform compiled in: the console is the test's, and without a frame pointer, so FATAL's
 # rt_fatal_trace ends the check there. -lSDL3: platform/linux.c's error window.)
 $(CODEMOD_OS_TEST): tests/codemod_os_test.c runtime/rtld.c runtime/dispatch.c runtime/codemod_sites.c \
-		runtime/platform/$(PLATFORM).c runtime/kernel.c runtime/cpu.h runtime/kernel.h runtime/rt.h \
-		runtime/platform.h runtime/hle.h runtime/codemod.h runtime/gamelib.h tests/codemod_os_ro_proof.c
+		runtime/loader_hostdata.c runtime/platform/$(PLATFORM).c runtime/kernel.c runtime/cpu.h runtime/kernel.h \
+		runtime/rt.h runtime/platform.h runtime/hle.h runtime/codemod.h runtime/gamelib.h tests/codemod_os_ro_proof.c
 	@mkdir -p $(dir $@)
 	clang --target=aarch64-none-elf -fsyntax-only -std=c11 tests/codemod_os_ro_proof.c
 	$(CC) -O2 -g -fno-strict-aliasing -fomit-frame-pointer -Wall -Wno-unused-function -Wno-format -DRTLD_TEST -Iruntime $(OSFLAGS) \
 		-o $@ tests/codemod_os_test.c tests/codemod_os_words.c runtime/rtld.c runtime/dispatch.c runtime/codemod_sites.c \
-		runtime/platform/$(PLATFORM).c runtime/kernel.c -lpthread $(if $(filter linux,$(PLATFORM)),-lSDL3)
+		runtime/loader_hostdata.c runtime/platform/$(PLATFORM).c runtime/kernel.c -lpthread $(if $(filter linux,$(PLATFORM)),-lSDL3)
 
 # Linux: the real thing (shared pages, mremap aliases). Elsewhere: the parts that are the same everywhere.
 ifeq ($(PLATFORM),linux)

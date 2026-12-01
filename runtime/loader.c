@@ -336,37 +336,7 @@ const char *loader_symbol_at(uint64_t addr, uint64_t *offset) {
     return best;
 }
 
-// Host-provided DATA symbols: a module that imports one of these as an object gets this guest address instead of a host
-// stub (a stub's address is code: a data import read through it reads host memory). Another worker adds the entries
-// LibHakkun needs (nn::ro::detail::g_pAutoLoadList and the other rtld globals) as {name, guest address}, with
-// loader_set_host_data (an entry's name is the guest symbol, ELF-mangled, as in the mod's dynsym; its address a module's
-// data in this boot, or HLE_HEAP for an object the runtime makes).
-//
-// On the console rtld's own exported definition preempts the modules': LibHakkun defines nn::ro::detail::g_pAutoLoadList
-// and exports it, and rtld is first in lookup order, so the mod's GOT points at rtld's list. That is why an entry is
-// checked in resolve() BEFORE the modules' own symbols: a host-provided data symbol preempts every module's definition,
-// for every module's references (the mod's own included), and is never a host stub instead.
-//
-// An address in a module of this boot is that module's storage (what fills it, a module's init, runs after the mod's
-// relocation: main.c's order); nothing runs a FATAL for a wrong one (the player gets the game without the mod, loader_load).
-typedef struct { const char *name; uint64_t addr; } HostData;
-static HostData g_host_data[16];  // (loader_set_host_data; empty until someone fills it: runtime/rtld.c's is one)
-static int g_nhost_data;
-
-bool loader_set_host_data(const char *name, uint64_t addr) {
-    for (int i = 0; i < g_nhost_data; i++)
-        if (!strcmp(g_host_data[i].name, name)) {
-            if (addr) return false;  // (one entry per name)
-            g_host_data[i] = g_host_data[--g_nhost_data];
-            return true;
-        }
-    if (!name || !*name) return true;
-    if (!addr) return true;
-    if (g_nhost_data == (int)(sizeof g_host_data / sizeof g_host_data[0])) return false;
-    g_host_data[g_nhost_data++] = (HostData){name, addr};
-    return true;
-}
-
+// A loaded module's data of this boot (its .data and bss: what a host-provided data symbol's address may be)
 static bool in_guest_data(uint64_t a) {
     for (int i = 0; i < g_nmodules; i++) {
         const Module *m = &g_modules[i];
@@ -375,20 +345,29 @@ static bool in_guest_data(uint64_t a) {
     return false;
 }
 
+// Host-provided DATA symbols: a module that imports one of these as an object gets this guest address instead of a host
+// stub (a stub's address is code: a data import read through it reads host memory). The table and its reboot reset are
+// runtime/loader_hostdata.c (codemod.h loader_set_host_data); runtime/rtld.c's nn::ro::detail::g_pAutoLoadList is the
+// entry.
+//
+// On the console rtld's own exported definition preempts the modules': LibHakkun defines g_pAutoLoadList and exports it, and
+// rtld is first in lookup order, so the mod's GOT points at rtld's list. That is why an entry is checked in resolve()
+// BEFORE the modules' own symbols: a host-provided data symbol preempts every module's definition, for every module's
+// references (the mod's own included), and is never a host stub instead.
+//
+// An address in a module of this boot is that module's storage (what fills it, a module's init, runs after the mod's
+// relocation: main.c's order); nothing runs a FATAL for a wrong one (the player gets the game without the mod, loader_load).
 static bool host_data_at(const char *name, uint64_t *out) {
-    for (int i = 0; i < g_nhost_data; i++) {
-        if (strcmp(g_host_data[i].name, name)) continue;
-        uint64_t a = g_host_data[i].addr;
-        // the runtime's own object (hle_alloc'd by whoever registered it: it fills it) or a loaded module's data
-        if (!(a >= HLE_HEAP && a < HLE_HEAP + HLE_HEAP_SIZE) && !in_guest_data(a)) {
-            LOG("[codemod] the runtime data symbol %s is at %#llx: not in a loaded module's data or the HLE heap\n", name,
-                (unsigned long long)a);
-            return false;
-        }
-        *out = a;
-        return true;
+    uint64_t a = loader_host_data(name);
+    if (!a) return false;
+    // the runtime's own object (hle_alloc'd by whoever registered it: it fills it) or a loaded module's data
+    if (!(a >= HLE_HEAP && a < HLE_HEAP + HLE_HEAP_SIZE) && !in_guest_data(a)) {
+        LOG("[codemod] the runtime data symbol %s is at %#llx: not in a loaded module's data or the HLE heap\n", name,
+            (unsigned long long)a);
+        return false;
     }
-    return false;
+    *out = a;
+    return true;
 }
 
 // (tests) The address a name in the runtime's table resolves to, 0: none (tests/codemod_test.c's)
@@ -407,8 +386,8 @@ static uint64_t resolve(Module *m, uint32_t symidx) {
     Elf64Sym *s = sym(m, symidx);
     const char *name = symname(m, s);
     // A host-provided data symbol first: on the console rtld's own exported definition of g_pAutoLoadList preempts the
-    // mod's, rtld being first in lookup order (the comment above HOST_DATA). Before every module's definition, for every
-    // module's references, the mod's own included; never a host stub.
+    // mod's, rtld being first in lookup order (the comment above host_data_at). Before every module's definition, for
+    // every module's references, the mod's own included; never a host stub.
     // (defined in this module or not: LibHakkun's own definition is exactly the one to preempt. The object's address;
     // relocate() adds the entry's addend.)
     {

@@ -356,7 +356,7 @@ bool rtld_register_host_data(void) {
         LOG("[rtld] the code mod has no nn::ro::detail::g_pAutoLoadList: no module list for its init\n");
         return false;
     }
-    if (!loader_set_host_data("_ZN2nn2ro6detail15g_pAutoLoadListE", slot)) {
+    if (!loader_set_host_data("_ZN2nn2ro6detail15g_pAutoLoadListE", slot)) {  // (cleared by a reboot: loader_hostdata.c)
         LOG("[rtld] g_pAutoLoadList can't be at %#llx\n", (unsigned long long)slot);
         return false;
     }

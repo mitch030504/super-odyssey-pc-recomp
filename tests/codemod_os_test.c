@@ -27,8 +27,9 @@
 
 #include "codemod.h"    // the code mod's state (runtime/codemod.h)
 #include "cpu.h"        // Cpu (runtime/cpu.h)
+#include "hle.h"        // ResetFn (the reboot's hooks)
 #include "kernel.h"     // kernel_query_type, kernel.c
-#include "platform.h"   // plat_share, plat_alias, plat_unalias
+#include "platform.h"   // plat_share, plat_alias, plat_unalias, plat_reset_guest
 #include "rt.h"         // the address space, rtld.c's and loader.c's
 
 static int g_fail, g_checks;
@@ -106,15 +107,8 @@ bool subsdk4_fits(uint64_t base, uint64_t size, char *why, size_t why_size) {
     (void)base, (void)size, (void)why, (void)why_size;
     return true;
 }
-bool loader_set_host_data(const char *name, uint64_t addr) {  // (runtime/loader.c's table: the mod's g_pAutoLoadList)
-    static struct { const char *name; uint64_t addr; } table[8];
-    static int n;
-    for (int i = 0; i < n; i++)
-        if (!strcmp(table[i].name, name)) return addr == 0;
-    if (!addr || n == 8 || strcmp(name, "_ZN2nn2ro6detail15g_pAutoLoadListE")) return false;
-    table[n].name = name, table[n].addr = addr, n++;
-    return true;
-}
+// (loader_set_host_data / loader_host_data / loader_host_data_reset are the runtime's own: runtime/loader_hostdata.c is
+// compiled in, so the reboot's second boot is its table's, not a stand-in's)
 void diagnostics_fatal_text(char *out, size_t size) { if (size) out[0] = 0; }
 bool diagnostics_capture_crash(char *out, size_t size) { (void)out, (void)size; return false; }
 bool mods_applied(void) { return false; }
@@ -698,6 +692,93 @@ static void the_kernel(void) {
     note("the modules in memory: %s", mods);
 }
 
+// ---- a reboot (runtime/main.c: teardown, then boot again in the same process)
+// The reboot's reset hooks, as main.c's teardown runs them (RT_ON_RESET, runtime/hle.h). This binary has the ones its
+// files register: dispatch.c's HLE heap, and runtime/loader_hostdata.c's host data table.
+static void reboot_reset_hooks(void) {
+#if defined(__linux__)
+    extern const ResetFn __start_resets[], __stop_resets[];
+    const ResetFn *start = __start_resets, *stop = __stop_resets;
+    __asm__("" : "+r"(start), "+r"(stop));  // separate objects: keep the compiler from reasoning about them
+    int n = 0;
+    for (const ResetFn *p = start; p < stop; p++)
+        if (*p) { (*p)(); n++; }
+    check(n > 0, "the reboot's reset hooks ran (%d)", n);
+#else
+    loader_host_data_reset();  // (the hook main.c's teardown runs; this build's section isn't the test's)
+#endif
+}
+
+static void the_second_boot(void) {
+    section("a reboot: the host data table and rtld's list, the second time (runtime/loader_hostdata.c, rtld.c)");
+    if (!loader_module("subsdk4")) {
+        note("SKIP no code mod's subsdk4 (CODEMOD_RELEASE=<the SMOO-Plus/ folder>)");
+        return;
+    }
+    static const char *const name = "_ZN2nn2ro6detail15g_pAutoLoadListE";
+    uint64_t slot = loader_find_symbol(name);
+    void *list = rtld_list();
+    check(slot && loader_host_data(name) == slot, "the first boot registered the mod's g_pAutoLoadList at %#llx",
+          (unsigned long long)slot);
+    check(!loader_set_host_data(name, slot), "a second registration of the name, with no reset: refused (one entry per name)");
+    reboot_reset_hooks();  // (main.c's teardown)
+    check(!loader_host_data(name), "the reboot: the host data table is empty, as a cold start's");
+    kernel_reset();  // (teardown: the memory map, the thread list)
+    // The second boot's loader_load: rtld_prepare, the modules' load and relocation, then rtld_register_host_data
+    rtld_prepare(g_root, true);
+    check(rtld_register_host_data(), "the second boot registers it again");
+    check(loader_host_data(name) == slot, "  ... at the same address (%#llx)", (unsigned long long)slot);
+    check(rtld_list() == list, "  ... and its list is at the first boot's (%#llx: the HLE heap, reset with the rest)",
+          (unsigned long long)(uintptr_t)list);
+    char why[400] = "";
+    bool built = rtld_build(why, sizeof why);
+    check(built, "the second boot's rtld_build: the module list%s", built ? "" : why);
+    if (built) the_node_list();  // (the five nodes, by base, and *g_pAutoLoadList the list, as the first boot's)
+    kernel_init();  // (the second boot's, after loader_load: every module's pages, the map)
+    Module *sdk = loader_module("sdk");
+    if (built && sdk) {
+        // svc 0x74 again, where the first boot's was: the map is a new boot's, and the pages are still the shared ones
+        uint64_t src = (sdk->base + sdk->text_off + 0xFFFull) & ~(uint64_t)0xFFF;
+        Cpu c;
+        memset(&c, 0, sizeof c);
+        c.x[0] = ALIAS_BASE, c.x[1] = 0xFFFF8001u, c.x[2] = src, c.x[3] = 0x4000;
+        uint64_t r = svc(&c, 0x74);
+        check(r == 0 && kernel_query_type(ALIAS_BASE) == 7,
+              "the second boot's svc 0x74: %#llx is an alias of sdk's .text again (r %#llx)", (unsigned long long)ALIAS_BASE,
+              (unsigned long long)r);
+        memset(&c, 0, sizeof c);
+        c.x[0] = ALIAS_BASE, c.x[1] = 0xFFFF8001u, c.x[2] = src, c.x[3] = 0x4000;
+        r = svc(&c, 0x75);
+        check(r == 0 && kernel_query_type(ALIAS_BASE) != 7, "  ... and 0x75 unmapped it again (r %#llx)",
+              (unsigned long long)r);
+    }
+}
+
+// The window's own pages again (main.c's teardown: plat_reset_guest): the first boot's shared ranges and aliases are gone,
+// so the second boot's plat_share / plat_alias (the loader's shares, LibHakkun's mapRoToRw aliases) work at the same
+// addresses. Last: it wipes every module's image in the window.
+static void the_reboot_window(void) {
+    section("a reboot's plat_reset_guest: the window's own pages, and an alias again (platform/linux.c)");
+#ifdef __linux__
+    enum { SZ = 0x4000 };
+    if (!plat_reset_guest(GUEST_LO, GUEST_HI)) {
+        check(false, "plat_reset_guest: the window at %#llx is the window's own pages again", (unsigned long long)GUEST_LO);
+        return;
+    }
+    volatile uint32_t *orig = (volatile uint32_t *)(uintptr_t)AWIN, *alias = (volatile uint32_t *)(uintptr_t)ASLR;
+    check(orig[0] == 0, "the window's own pages: the first boot's shared page is zero again (%#x)", orig[0]);
+    bool ok = plat_share(AWIN, SZ) && plat_alias(ASLR, AWIN, SZ);
+    check(ok, "the second boot's plat_share and plat_alias at the first boot's addresses (%#llx, %#llx)",
+          (unsigned long long)AWIN, (unsigned long long)ASLR);
+    if (!ok) return;
+    alias[0] = 0x14000000u;
+    check(orig[0] == 0x14000000u, "  ... the alias is the same pages again (a write through it at the original: %#x)", orig[0]);
+    check(plat_unalias(ASLR, SZ), "  ... and unmapped again");
+#else
+    note("SKIP plat_reset_guest is platform/linux.c's");
+#endif
+}
+
 int main(void) {
     const char *game = getenv("CODEGAME"), *release = getenv("CODEMOD_RELEASE");
     snprintf(g_root, sizeof g_root, "%s", game && *game ? game : "extracted");
@@ -788,6 +869,8 @@ int main(void) {
     the_list();
     the_trampolines();
     the_kernel();
+    the_second_boot();
+    the_reboot_window();  // (last: it wipes the window, and the modules' images with it)
 
     fprintf(stderr, "\n%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;

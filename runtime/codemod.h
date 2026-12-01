@@ -84,14 +84,20 @@ void codemod_off(void);
 // Its state, to change: codemod_off's (runtime/codemod.c)
 CodeModState *codemod_state_writable(void);
 
-// ---- the loader's host-provided data symbols (runtime/loader.c resolve)
+// ---- the loader's host-provided data symbols (runtime/loader_hostdata.c, runtime/loader.c resolve)
 // A module's reference to one of these gets this guest address, before every module's own definition (on the console
 // rtld's own exported definition preempts all of them: LibHakkun defines nn::ro::detail::g_pAutoLoadList and rtld's is
 // the one the mod binds), and before any host stub. `name` is the guest symbol as the mod imports it (ELF-mangled, as in
-// its dynsym); `addr` a module's data in this boot, or HLE_HEAP (the runtime makes the object there). Called before
-// loader_load relocates, so before it reads the modules' symbols; "" (or loader_set_host_data(NULL, 0)): the entry again
-// is none. False: the name is another one's entry (a second entry for a name is a mistake).
+// its dynsym); `addr` a module's data in this boot, or HLE_HEAP (the runtime makes the object there). Read while
+// loader_load relocates: an entry registered before that preempts every module's definition, and rtld.c's - registered
+// after it, at the mod's own g_pAutoLoadList - is where the references point already. "" (or
+// loader_set_host_data(NULL, 0)): the entry again is none. False: the name is another one's entry (a second entry for a
+// name is a mistake).
 bool loader_set_host_data(const char *name, uint64_t addr);
+uint64_t loader_host_data(const char *name);  // the address registered for it this boot, 0: none
+// A new boot: no registrations (an entry's address is the guest memory of the boot that made it). main.c's teardown runs
+// it through its RT_ON_RESET hook; tests call it the same way.
+void loader_host_data_reset(void);
 
 // ---- the modded game code library: its file name and id (runtime/gamelib.c)
 // Vanilla: odyssey_game.<ext> (GAMELIB_NAME). With the code mod: odyssey_game-<first 8 hex digits of its sha256>.<ext>,
