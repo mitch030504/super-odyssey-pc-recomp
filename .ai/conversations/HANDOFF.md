@@ -1,7 +1,28 @@
 # Agent Handoff
-Last updated: 2026-12-01 11:30 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
+Last updated: 2026-12-01 15:06 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
 
 ## Active Work
+- **macOS (owner, 2026-12-01: "i need it to work with macos") - DONE in code + CI; not played on a Mac.**
+  - Session: [sessions/2026-12-01/141933-claude-smoo-macos.md](sessions/2026-12-01/141933-claude-smoo-macos.md).
+  - Found and fixed: with #224's rtld slot at 0x6FFF000000 the **macOS app could not start at all** (switch on or off):
+    every Apple Silicon process keeps 0xFC0000000-0x7000000000 reserved (CI probe on macOS 15.8 / 26.7, branch
+    `ci/macos-probe`, diagnostic only). macOS now: window = upstream's GUEST_LO..GUEST_HI, rtld slot a separate 16 MB
+    reservation scanned down from 0xF00000000 (got 0xeff000000 on CI; none free -> mod off that boot, never fatal);
+    RTLD_BASE = rt_rtld_base() on macOS only. Linux/Windows unchanged (0x6FFF000000).
+  - SMOO-Plus on macOS: Mach VM aliases (platform/macos.c, mach_vm_remap copy=FALSE), OS rule Windows+macOS = fork build
+    (alias64k) only, Metal tex_handle_live, DMG ships data/mods/smoo-plus, tests/mac_alias_test.c (`make
+    test-mac-native`, 43 checks) in macos-build.yml's compile-check.
+  - **PR #224 updated** (force-with-lease, no reviews yet): head 785576a = one squashed commit "Code mods on macOS"
+    replacing bca4214; body updated (~/sopr-wk/pr3/body.md). CI on that tree (ci/pr3-macos a288a87): macOS compile +
+    test-mac-native 43/0 + DMG (run 46659647423), Linux + Windows native tests (run 46659650503).
+  - **Fork line (local smoo-plus, NOT pushed to fork main):** 8041dc0 + 73b33ca (the two macOS commits), 6c506ad merge of
+    upstream main (a0e3156: macOS accepts Mach-O game libraries - upstream's fix, so ours was dropped), faae3cd docs.
+    Linux in-game smoke OK (mod on, rtld 0x6fff000000, 11 aliases, no crash). CI on ci/smoo-plus-macos (runs
+    46661159940 macOS, 46661163092 Linux/Windows): all green, 43/0 on macOS. Pushing fork main / a release with macOS
+    DMG: ask the owner (also the switch commit 2e2630b is still unpushed).
+  - Not verified: anything on a real Mac (the mod's menus through Metal, a connection, the players' build of the mod's
+    library on macOS). The owner's Mac, if any, is the next step.
+  - Linux CI's AppImage step sometimes fails on GitHub's asset host (HTTP 618 for type2-runtime) - external; rerun.
 - **Upstream PRs open (owner asked, 2026-12-01; opened from mitch030504 with gh):** #222 vanilla fixes
   (`pr/vanilla-fixes`: fs handles, Restart-game quiesce, zig under Wine; 3 commits on upstream 1.1.0 9d7409b), #223 online
   groundwork (`pr/online-services`: bsd, sfdnsres, rt_unwind_hook, `online` setting off, no menu), #224 SMOO-Plus behind
@@ -84,7 +105,7 @@ Last updated: 2026-12-01 11:30 CET by claude (Claude Opus 5.5, Claude Code, aisw
 
 ## Pending Decisions
 - smoo.it live tests: allowed (owner, 2026-11-30 21:41).
-- macOS code mods: still off.
+- macOS code mods: implemented and CI-tested (2026-12-01); a play-test needs a Mac (owner).
 - Cross-play with Ryujinx / Switch is the owner's test.
 
 ## Key Context

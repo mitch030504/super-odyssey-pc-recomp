@@ -98,3 +98,13 @@ testable under Proton (vanilla the same). Docs: SMOO-PLUS-PORT.md.
 pr/smoo-plus +8a2a2f3 (docs/smoo-plus.md: tested across mismatched display settings; plain push), #224 body: test
 section extended. #222 / #223 unchanged (nothing new for them).
 ---
+---
+## 2026-12-01 14:20 CET - claude (Opus 5.5, profile 4) - macOS: SMOO-Plus support in progress; PR #224 breaks macOS start
+Owner wants macOS working. W-AI: Mach VM aliases etc. (756a1f9, ci/pr3-macos). CI probe: Apple Silicon reserves
+0xFC0000000-0x7000000000, so #224's rtld slot at 0x6FFF000000 stops the macOS app from starting at all. W-AJ moving the
+macOS rtld slot below it. Session: sessions/2026-12-01/141933-claude-smoo-macos.md.
+---
+## 2026-12-01 15:06 CET - claude (Opus 5.5, profile 4) - SMOO-Plus on macOS done (CI-tested); #224 updated
+Mach VM aliases + macOS rtld slot below 0xFC0000000 (the PR's 0x6FFF000000 kept the macOS app from starting at all).
+macOS CI: compile, test-mac-native 43/0, DMG; Linux/Windows CI green. #224 head 785576a (squashed, body updated).
+Fork line local: 8041dc0 73b33ca 6c506ad(upstream main merge) faae3cd; CI on ci/smoo-plus-macos (6c506ad) green on macOS (43/0, DMG) + Linux + Windows (runs 46661159940, 46661163092); fork main not pushed.
