@@ -177,7 +177,8 @@ Skip the start-up controller screen ||| 시작 시 컨트롤러 화면 건너뛰
 Leaves out the wait on the Joy-Con instructions screen before the title screen. Applies at the next start. The game's own tips while playing ("You can also shake the controller", the Joy-Con videos) stay, as on the Switch. ||| 타이틀 화면 전의 Joy-Con 안내 화면에서 기다리는 시간을 생략합니다. 다음 시작 시 적용됩니다. 플레이 중 게임 자체의 안내 ("컨트롤러를 흔들어도 됩니다", Joy-Con 영상)는 Switch와 같이 그대로 나옵니다.
 Menu ||| 메뉴
 No mods found ||| 모드가 없습니다
-Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. If two mods change the same file, the one higher in the list wins.\n\nCode mods (exefs: IPS / pchtxt patches, Super Mario Odyssey: Online) can't be used: the game code is recompiled from the original game on your PC. ||| 각 모드를 이 안의 자체 폴더에 넣고, 그 안에 romfs 폴더를 두세요 - Switch 에뮬레이터용 모드와 같은 구조입니다: mods/<모드 이름>/romfs/...\n\n게임 버전 1.0.0용으로 만든 모드가 가장 잘 작동합니다. 두 모드가 같은 파일을 바꾸면 목록에서 위에 있는 모드가 우선합니다.\n\n코드 모드 (exefs: IPS / pchtxt 패치, Super Mario Odyssey: Online)는 사용할 수 없습니다: 게임 코드가 PC에서 원본 게임으로부터 다시 컴파일되기 때문입니다.
+Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. If two mods change the same file, the one higher in the list wins.\n\nCode mods: IPS and pchtxt patches in a mod's exefs folder work (mods/<Mod name>/exefs/...) - switching one on or off rebuilds the patched parts of the game code at the next start. Of the mods that add their own program (subsdk), the known SMOO-Plus builds for game 1.0.0 run with Online multiplayer (SMOO-Plus) on: on Linux every known release; on Windows and macOS only the recomp fork's SR-1.0.0 build (github.com/mitch030504/SMOO-Plus/releases). Other subsdk mods can't be used, and while one of these runs, IPS / pchtxt patches are left out. ||| 각 모드를 이 안의 자체 폴더에 넣고, 그 안에 romfs 폴더를 두세요 - Switch 에뮬레이터용 모드와 같은 구조입니다: mods/<모드 이름>/romfs/...\n\n게임 버전 1.0.0용으로 만든 모드가 가장 잘 작동합니다. 두 모드가 같은 파일을 바꾸면 목록에서 위에 있는 모드가 우선합니다.\n\n코드 모드: 모드의 exefs 폴더에 있는 IPS 및 pchtxt 패치는 작동합니다 (mods/<모드 이름>/exefs/...) - 켜거나 끄면 다음에 게임을 시작할 때 게임 코드의 패치된 부분이 다시 빌드됩니다. 자신의 프로그램(subsdk)을 추가하는 모드 중에서는, 게임 1.0.0용으로 알려진 SMOO-Plus 빌드는 온라인 멀티플레이 (SMOO-Plus)를 켜면 실행됩니다: Linux에서는 모든 알려진 릴리스가, Windows와 macOS에서는 recomp 포크의 SR-1.0.0 빌드(github.com/mitch030504/SMOO-Plus/releases)만 실행됩니다. 다른 subsdk 모드는 사용할 수 없으며, 이 중 하나가 실행되는 동안 IPS / pchtxt 패치는 제외됩니다.
+Its patches are left out while %s runs (Online multiplayer). ||| 이 모드의 패치는 %s 실행 중에는 제외됩니다 (온라인 멀티플레이).
 Folder ||| 폴더
 Open mods folder ||| 모드 폴더 열기
 This version ||| 현재 버전
@@ -694,3 +695,11 @@ Your name for other players on an online mod's server, as your Switch account's 
 \n\nNeeds Online multiplayer (SMOO-Plus) on. ||| \n\n온라인 멀티플레이 (SMOO-Plus)를 켜야 합니다.
 Turn Online multiplayer (SMOO-Plus) on to load the list. ||| 목록을 불러오려면 온라인 멀티플레이 (SMOO-Plus)를 켜세요.
 A code mod: %s. This build of it can't run on %s (its memory mapping needs Linux); the recomp fork's build of the same release can.\n\n ||| 코드 모드: %s. 이 빌드는 %s에서 실행할 수 없습니다(메모리 매핑에 Linux가 필요합니다). 같은 릴리스의 recomp 포크 빌드는 실행됩니다.\n\n
+Server ||| 서버
+Ask in the game ||| 게임에서 묻기
+Refresh list ||| 목록 새로 고침
+Refreshing... ||| 새로 고치는 중...
+Player name ||| 플레이어 이름
+Online ||| 온라인
+Online - restart the game to apply ||| 온라인 - 적용하려면 게임을 다시 시작하세요
+Downloads the current list from smoo.it in the background, so the game doesn't pause. If it can't be reached, the last saved list stays in use. ||| smoo.it에서 현재 목록을 백그라운드로 내려받으므로 게임이 멈추지 않습니다. 연결할 수 없으면 마지막으로 저장된 목록을 계속 사용합니다.

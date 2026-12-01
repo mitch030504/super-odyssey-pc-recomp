@@ -19,6 +19,9 @@ const char *code_patches_main(const char *main_path);
 // version (main's build id; -1 when main isn't loaded yet). Applied: patches written into main at this start.
 void code_patches_count(const char *mod_id, int *files, int *for_this_game);
 int code_patches_applied(const char *mod_id);
+// The menu: they are left out because a known code mod with its own program runs at this start (not because
+// ODYSSEY_CODE_PATCHES=0, which isn't a code mod's doing)
+bool code_patches_held_back(void);
 
 #ifdef __cplusplus
 }

@@ -52,6 +52,13 @@ static bool off_by_env(void) {
     return subsdk;
 }
 
+// The menu's question: left out for a code mod, not because ODYSSEY_CODE_PATCHES=0
+bool code_patches_held_back(void) {
+    const char *e = getenv("ODYSSEY_CODE_PATCHES");
+    if (e && !atoi(e)) return false;
+    return off_by_env();
+}
+
 static bool is_dir(const char *p) {
     struct stat sb;
     return stat(p, &sb) == 0 && S_ISDIR(sb.st_mode);

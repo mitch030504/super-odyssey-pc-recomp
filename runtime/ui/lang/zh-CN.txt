@@ -177,7 +177,8 @@ Skip the start-up controller screen ||| 跳过启动时的控制器画面
 Leaves out the wait on the Joy-Con instructions screen before the title screen. Applies at the next start. The game's own tips while playing ("You can also shake the controller", the Joy-Con videos) stay, as on the Switch. ||| 跳过标题画面之前 Joy-Con 说明画面的等待。下次启动时生效。游玩过程中游戏自身的提示（“也可以摇晃控制器”、Joy-Con 视频）会保留，与 Switch 相同。
 Menu ||| 菜单
 No mods found ||| 未找到 Mod
-Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. If two mods change the same file, the one higher in the list wins.\n\nCode mods (exefs: IPS / pchtxt patches, Super Mario Odyssey: Online) can't be used: the game code is recompiled from the original game on your PC. ||| 将每个 Mod 放在此处的独立文件夹中，其内包含 romfs 文件夹——与 Switch 模拟器的 Mod 格式相同：mods/<Mod 名称>/romfs/...\n\n为游戏 1.0.0 版本制作的 Mod 兼容性最好。如果两个 Mod 修改了同一个文件，列表中靠上的优先。\n\n代码类 Mod（exefs：IPS / pchtxt 补丁、Super Mario Odyssey: Online）无法使用：游戏代码是在您的 PC 上从原版游戏重新编译的。
+Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. If two mods change the same file, the one higher in the list wins.\n\nCode mods: IPS and pchtxt patches in a mod's exefs folder work (mods/<Mod name>/exefs/...) - switching one on or off rebuilds the patched parts of the game code at the next start. Of the mods that add their own program (subsdk), the known SMOO-Plus builds for game 1.0.0 run with Online multiplayer (SMOO-Plus) on: on Linux every known release; on Windows and macOS only the recomp fork's SR-1.0.0 build (github.com/mitch030504/SMOO-Plus/releases). Other subsdk mods can't be used, and while one of these runs, IPS / pchtxt patches are left out. ||| 将每个 Mod 放在此处的独立文件夹中，其内包含 romfs 文件夹——与 Switch 模拟器的 Mod 格式相同：mods/<Mod 名称>/romfs/...\n\n为游戏 1.0.0 版本制作的 Mod 兼容性最好。如果两个 Mod 修改了同一个文件，列表中靠上的优先。\n\n代码 Mod：Mod 的 exefs 文件夹中的 IPS 和 pchtxt 补丁可用（mods/<Mod 名称>/exefs/...）——开启或关闭它，下次启动游戏时会重新构建游戏代码中被补丁修改的部分。在添加自身程序（subsdk）的 Mod 中，适用于游戏 1.0.0 的已知 SMOO-Plus 构建在开启“在线多人游戏 (SMOO-Plus)”时运行：Linux 上为所有已知发行版；Windows 和 macOS 上仅为 recomp 分支的 SR-1.0.0 构建（github.com/mitch030504/SMOO-Plus/releases）。其他 subsdk Mod 无法使用，并且其中一个运行时，IPS / pchtxt 补丁会被排除。
+Its patches are left out while %s runs (Online multiplayer). ||| 它的补丁在 %s 运行期间会被排除（在线多人游戏）。
 Folder ||| 文件夹
 Open mods folder ||| 打开 Mod 文件夹
 This version ||| 当前版本
@@ -547,3 +548,12 @@ Your name for other players on an online mod's server, as your Switch account's 
 \n\nNeeds Online multiplayer (SMOO-Plus) on. ||| \n\n需要开启“在线多人游戏 (SMOO-Plus)”。
 Turn Online multiplayer (SMOO-Plus) on to load the list. ||| 开启“在线多人游戏 (SMOO-Plus)”以加载列表。
 A code mod: %s. This build of it can't run on %s (its memory mapping needs Linux); the recomp fork's build of the same release can.\n\n ||| 代码 Mod：%s。这个版本无法在 %s 上运行（它的内存映射需要 Linux）；同一版本的 recomp 分支构建可以运行。\n\n
+Server ||| 服务器
+Ask in the game ||| 在游戏内询问
+Refresh list ||| 刷新列表
+Refreshing... ||| 正在刷新...
+Player name ||| 玩家名称
+Online ||| 在线
+Online - restart the game to apply ||| 在线 - 重新启动游戏后生效
+Downloads the current list from smoo.it in the background, so the game doesn't pause. If it can't be reached, the last saved list stays in use. ||| 在后台从 smoo.it 下载当前列表，游戏不会暂停。如果无法访问，则会继续使用上次保存的列表。
+Mods - restart the game to apply ||| Mod - 重新启动游戏后生效

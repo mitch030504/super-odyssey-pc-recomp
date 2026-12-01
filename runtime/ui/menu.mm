@@ -2067,8 +2067,10 @@ static void tab_mods(float scale) {
                       "If two mods change the same file, the one higher in the list wins.\n\nCode mods: IPS and pchtxt "
                       "patches in a mod's exefs folder work (mods/<Mod name>/exefs/...) - switching one on or off "
                       "rebuilds the patched parts of the game code at the next start. Of the mods that add their own "
-                      "program (subsdk), Super Mario Odyssey: Online 0.6.0-pre (game 1.0.0) runs, with Online "
-                      "multiplayer on; others can't be used.";
+                      "program (subsdk), the known SMOO-Plus builds for game 1.0.0 run with Online multiplayer "
+                      "(SMOO-Plus) on: on Linux every known release; on Windows and macOS only the recomp fork's "
+                      "SR-1.0.0 build (github.com/mitch030504/SMOO-Plus/releases). Other subsdk mods can't be used, "
+                      "and while one of these runs, IPS / pchtxt patches are left out.";
     opt_begin("##mods", scale);
     int n = mods_count();
     opt_section(mods_changed() ? "Mods - restart the game to apply" : "Mods");
@@ -2143,8 +2145,13 @@ static void tab_mods(float scale) {
                           pmine >= 0 ? (pmine ? ", for this version of the game" : ", none for this version of the game") : "",
                           m->on && papplied ? " - in use" : "");
         if (m->romfs || usable)
-            snprintf(d + k, sizeof d - k, "\n\nSwitching it on or off applies the next time the game starts%s.",
-                     m->code && pfiles ? " (its code patches: the patched parts of the game code are rebuilt, usually under a minute)" : "");
+            k += snprintf(d + k, sizeof d - k, "\n\nSwitching it on or off applies the next time the game starts%s.",
+                          m->code && pfiles ? " (its code patches: the patched parts of the game code are rebuilt, usually under a minute)" : "");
+        if (m->on && pfiles && pmine != 0 && code_patches_held_back() && codemod_state()->mod) {
+            k += snprintf(d + k, sizeof d - k, "\n\n");
+            snprintf(d + k, sizeof d - k, tr("Its patches are left out while %s runs (Online multiplayer)."),
+                     codemod_state()->mod->name);
+        }
         bool on = usable && m->on;
         ImGui::PushID(i);  // (two mods may have the same name)
         if (!usable) opt_disable_next();
