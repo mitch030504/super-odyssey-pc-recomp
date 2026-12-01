@@ -399,32 +399,42 @@ int main(void) {
 
         // The OS and Online rules (runtime/codemod.h codemod_runs_on, runtime/mods.h mods_code_state): Linux runs every
         // known release; on Windows only the recomp fork's build can map its RW aliases (64 KB-congruent), so the official
-        // ones are refused there (MOD_CODE_NEEDS_OS) instead of dying at boot. With Online multiplayer (SMOO-Plus) off, a
-        // release that would run is NEEDS_ONLINE (and the game version's and the OS's rules still come first).
+        // ones are refused there (MOD_CODE_NEEDS_OS) instead of dying at boot; macOS has no shared pages yet, so no
+        // release runs there (NEEDS_OS), the fork's build either. With Online multiplayer (SMOO-Plus) off, a release that
+        // would run is NEEDS_ONLINE (and the game version's and the OS's rules still come first).
         for (size_t r = 0; r < sizeof RELEASES / sizeof RELEASES[0]; r++) {
             const CodeMod *cm = codemod_known(RELEASES[r].sha256);
             check(cm != NULL && !strcmp(cm->name, RELEASES[r].name), "%s is a known code mod (%s)", RELEASES[r].name,
                   cm ? cm->name : "no");
-            check(codemod_runs_on(cm, false), "%s runs on Linux", RELEASES[r].name);
-            check(codemod_runs_on(cm, true) == RELEASES[r].alias64k, "%s on Windows: %s", RELEASES[r].name,
-                  codemod_runs_on(cm, true) ? "runs (its aliases are 64 KB-congruent)"
-                                            : "refused (its aliases aren't 64 KB-congruent)");
-            check(mods_code_state(true, cm, false, true) == MOD_CODE_ACTIVE, "%s: ACTIVE on Linux with Online on",
-                  RELEASES[r].name);
-            check(mods_code_state(true, cm, false, false) == MOD_CODE_NEEDS_ONLINE,
+            check(codemod_runs_on(cm, CODEMOD_OS_LINUX), "%s runs on Linux", RELEASES[r].name);
+            check(codemod_runs_on(cm, CODEMOD_OS_WINDOWS) == RELEASES[r].alias64k, "%s on Windows: %s", RELEASES[r].name,
+                  codemod_runs_on(cm, CODEMOD_OS_WINDOWS) ? "runs (its aliases are 64 KB-congruent)"
+                                                          : "refused (its aliases aren't 64 KB-congruent)");
+            check(!codemod_runs_on(cm, CODEMOD_OS_MACOS), "%s: refused on macOS (no shared pages yet)", RELEASES[r].name);
+            check(mods_code_state(true, cm, CODEMOD_OS_LINUX, true) == MOD_CODE_ACTIVE,
+                  "%s: ACTIVE on Linux with Online on", RELEASES[r].name);
+            check(mods_code_state(true, cm, CODEMOD_OS_LINUX, false) == MOD_CODE_NEEDS_ONLINE,
                   "%s: NEEDS_ONLINE on Linux with Online multiplayer (SMOO-Plus) off", RELEASES[r].name);
-            check(mods_code_state(true, cm, true, true) == (RELEASES[r].alias64k ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_OS),
+            check(mods_code_state(true, cm, CODEMOD_OS_WINDOWS, true) ==
+                  (RELEASES[r].alias64k ? MOD_CODE_ACTIVE : MOD_CODE_NEEDS_OS),
                   "%s: %s on Windows", RELEASES[r].name, RELEASES[r].alias64k ? "ACTIVE" : "NEEDS_OS");
-            check(mods_code_state(true, cm, true, false) == (RELEASES[r].alias64k ? MOD_CODE_NEEDS_ONLINE : MOD_CODE_NEEDS_OS),
+            check(mods_code_state(true, cm, CODEMOD_OS_WINDOWS, false) ==
+                  (RELEASES[r].alias64k ? MOD_CODE_NEEDS_ONLINE : MOD_CODE_NEEDS_OS),
                   "%s: %s on Windows with Online off", RELEASES[r].name,
                   RELEASES[r].alias64k ? "NEEDS_ONLINE" : "NEEDS_OS (its code can't run there at all)");
-            check(mods_code_state(false, cm, false, true) == MOD_CODE_NEEDS_GAME &&
-                  mods_code_state(false, cm, true, true) == MOD_CODE_NEEDS_GAME &&
-                  mods_code_state(false, cm, false, false) == MOD_CODE_NEEDS_GAME &&
-                  mods_code_state(false, cm, true, false) == MOD_CODE_NEEDS_GAME,
-                  "%s: NEEDS_GAME for other game files (on either OS, Online on or off)", RELEASES[r].name);
+            check(mods_code_state(true, cm, CODEMOD_OS_MACOS, true) == MOD_CODE_NEEDS_OS &&
+                  mods_code_state(true, cm, CODEMOD_OS_MACOS, false) == MOD_CODE_NEEDS_OS,
+                  "%s: NEEDS_OS on macOS with Online on or off", RELEASES[r].name);
+            check(mods_code_state(false, cm, CODEMOD_OS_LINUX, true) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, CODEMOD_OS_WINDOWS, true) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, CODEMOD_OS_MACOS, true) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, CODEMOD_OS_LINUX, false) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, CODEMOD_OS_WINDOWS, false) == MOD_CODE_NEEDS_GAME &&
+                  mods_code_state(false, cm, CODEMOD_OS_MACOS, false) == MOD_CODE_NEEDS_GAME,
+                  "%s: NEEDS_GAME for other game files (on any OS, Online on or off)", RELEASES[r].name);
         }
-        check(!codemod_runs_on(NULL, false) && !codemod_runs_on(NULL, true), "no mod: no code to run on either OS");
+        check(!codemod_runs_on(NULL, CODEMOD_OS_LINUX) && !codemod_runs_on(NULL, CODEMOD_OS_WINDOWS) &&
+              !codemod_runs_on(NULL, CODEMOD_OS_MACOS), "no mod: no code to run on any OS");
         const char *expect_name = getenv("CODEMOD_EXPECT");
         if (!expect_name || !*expect_name) expect_name = "SMOO-Plus 0.6.0-pre";
         const char *expect_sha8 = NULL;

@@ -202,7 +202,8 @@ static void boot(const char *root) {
     // something the game builds for the player yet. Without it there is no subsdk4 either: the mod's hooks aren't in
     // the game code this run.
 #ifdef __APPLE__
-    // (a code mod needs shared pages for LibHakkun's RW aliases: platform/linux.c and platform/windows_mem.c have them)
+    // (a code mod needs shared pages for LibHakkun's RW aliases: platform/linux.c and platform/windows_mem.c have them.
+    // runtime/mods.c answers MOD_CODE_NEEDS_OS on macOS before any build, so this is the boot's safety net)
     if (codemod_state()->mod) {
         LOG("[codemod] %s: code mods run on Linux and Windows for now: running without the mod\n", codemod_state()->mod->name);
         codemod_off();
