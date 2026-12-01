@@ -51,3 +51,14 @@ SMOO-Plus fork plays on Windows, Windows + Linux clients see each other on one s
 **Files:** sessions/2026-11-30/230506-claude-smoo-windows-forks.md; docs 02ecbe2
 **Next:** GAMELIB_SRCS + hle_funcs; owner: zig under Wine; live smoo.it with a Windows client.
 ---
+## 2026-12-01 08:05 CET - claude (Opus 5.5, profile 4) - SMOO-Plus bug-free on Windows + Linux (owner /goal)
+Found and fixed (workers W-T..W-AA via the opencode MCP, reviewed + merged): Restart game hang with the mod (blocked
+socket), Restart game Linux crash (audio mixer read the unmapped placed heap; vanilla too), mod not back after a
+restart (loader host data), fs handles on restart, Windows release can't compile under Proton (zig cache lock ->
+zig clang + zig cc's flags, byte-identical), Windows slim zig lacked stdio.h for a mod's *_sites.c (real Windows too),
+mod lib id + HLE_FUNC list, override dedupe. Verified: AppImage + Windows zip players' builds on empty roots, restarts
+with the mod on both, server drop/reconnect, Windows kingdom tour, cross-play across a restart, live smoo.it with a
+Windows + a Linux client.
+**Files:** sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md; commits a5f0126..47c6b15; docs SMOO-PLUS-PORT.md
+**Next:** regional-coin sync (unverified), real Windows hardware, owner's merge/release decision.
+---

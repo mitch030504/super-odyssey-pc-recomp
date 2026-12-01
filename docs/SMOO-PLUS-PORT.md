@@ -282,6 +282,11 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   `ODYSSEY_CC='Z:\home\mitchell\sopr-test-win\llvm-mingw-ucrt\llvm-mingw-20261117-ucrt-x86_64\bin\x86_64-w64-mingw32-clang.exe'`
   (llvm-mingw 20261117 UCRT, sha256 checked against GitHub's digest). Vanilla: 421 files in 478 s; the SR mod's library:
   442 files in 583 s. Real Windows is unaffected (zig works there); only Wine/Proton players would need a change.
+  **Fixed 2026-12-01 (575f56e):** under Wine (ntdll's `wine_get_version`; `ODYSSEY_ZIG_CLANG=1/0` forces it) gamebuild.c
+  runs the bundled zig as `zig clang` with the flags zig 0.17.0's `zig cc` gives clang for x86_64-windows-gnu - the
+  objects are byte-identical to zig cc's (checked on generated files, a cold one, a 28,000-line one, gamelib_entry.c,
+  CPU levels x86-64-v3 / v2 / sandybridge; the release's zig.exe under Wine too). `ODYSSEY_GAME_PRINT_CC=<file>` logs
+  a file's compile command (to re-derive the list after a zig update).
 - *Speed:* the first two minutes (boot, title, loading) run at 2-3 FPS under Proton on this PC (Ryzen 9950X3D, RADV),
   mostly idle (perf: ~0.2 of a core busy in all) - a wait, not CPU. Upstream's own v1.0.8 Windows release does the same
   (1.4-1.5 FPS, same prefix and compiler), and so does Proton's fsync instead of ntsync, so it is not this branch's
@@ -311,3 +316,40 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   connected", the Windows player's Mario with its name tag and "2P Speedrun SR-1.0.0". No FATAL on either side.
 - *The official SR-1.0.0 on Windows* (same package): `[mods] ... its code mod can't run on Windows ... use the recomp
   fork's build`, the vanilla library loads, no alias, no crash.
+
+**Restart game, the players' build on both systems, live smoo.it (2026-12-01)**
+- *Players' build, Linux:* the CI AppImage of b81f58d on a data root with no libraries: `--prepare` built the vanilla
+  and the fork mod's library with its own zig (754 files, 503 s); the mod's sdk has the HLE nvnBootstrapLoader;
+  connected to the server. *Windows (Proton):* the CI zip of 6f70308, empty data root, no ODYSSEY_CC: the bundled zig
+  (clang mode, above) built both libraries (754 files, 537 s). Before 6f70308 the mod's library failed at
+  `main_sites.c` (`'stdio.h' file not found`): the release's slim zig (tools/zig_slim.sh) kept only the headers cpu.h,
+  simd.h and gamelib_entry.c need, and a code mod's `<module>_sites.c` includes `<stdio.h>` - on real Windows as well
+  (earlier Windows tests used llvm-mingw's full headers). zig_slim.sh now probes every `#include <...>` the generator
+  can emit and its CI check compiles them with the slim copy.
+- *"Restart game" (in-place reboot), four bugs, all platforms unless noted:*
+  1. With SMOO-Plus connected it hung forever: the mod's receive thread sat in a host `recv()` on a blocking socket and
+     nothing shut the sockets before every thread had stopped (bsd.c's comments described a hook that never existed).
+     0f74aa3: `rt_unwind_hook` - kernel_stop_threads runs bsd_reboot_stop as unwinding starts (Linux: shutdown wakes
+     the call; Winsock: closesocket cancels it, measured under Wine).
+  2. Linux only, **vanilla too**: `signal 11` in the audio mixer (renderer_tick -> adpcm_next): backend_reset unmaps the
+     placed guest heap (VK_EXT_map_memory_placed) before the audio_reset hook stopped the mixer. d40c2bd: teardown
+     quiesces the host threads that read guest memory first (audio mixer and audout, render queue, frame
+     interpolation, shader jobs).
+  3. The mod didn't run after the restart: the loader's host-data table (g_pAutoLoadList) survived the reboot, the
+     second registration was refused and LibHakkun got no module list. e700a03: runtime/loader_hostdata.c, reset hook.
+  4. Smaller: fs host handles still open at the restart leaked and stayed locked on Windows (a5f0126); hle_override
+     appended a debug hook's entry again on every boot (47c6b15).
+  Verified: Linux vanilla, two restarts in one run (72 / 111 ms); Linux with the mod (155 ms; aliases mapped again,
+  reconnected, Cap Kingdom with the HUD); Windows with the mod on the player-built root (400 ms, same).
+- *Server gone and back* (Linux, a second Sanae server killed for 35 s): the mod logs "Receiving Packet Failed", retries
+  every few seconds, reconnects when the server is back; the game keeps running.
+- *Windows kingdom tour* (CI zip of b81f58d, mod connected): Cap -> Cascade -> Sand -> Wooded loaded, ~58-60 FPS under
+  Proton once the caches are warm (the 2-3 FPS at boot above is a cold-cache figure).
+- *Cross-play with a restart:* Windows (player-built root) + Linux on the local server, the Windows client restarting at
+  frame 1500: the Linux screen shows "SrWin connected / SrWin disconnected / SrWin connected", SrWin's Mario and tag,
+  "2P Speedrun"; the Windows client is back in Cap Kingdom with the mod's HUD and receives the Linux player again.
+- *Live smoo.it* (owner-approved): Windows (RecompWin) and Linux (RecompLin) on `piplup.smoo.it:1028`, the server asked
+  for and typed by name (sfdnsres), ~3 minutes: each receives the other's Player Connect; the Linux screen shows
+  "RecompWin connected", its Mario with the tag and "2P Speedrun SR-1.0.0". No FATAL on either side.
+- *Not verified:* regional-coin sync (the checkpoint sync is), macOS code mods (off), real Windows hardware (Proton
+  only; the Winsock cancel on closesocket is documented behaviour, measured under Wine).

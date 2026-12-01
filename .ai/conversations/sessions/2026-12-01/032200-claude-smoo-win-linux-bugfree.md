@@ -1,0 +1,72 @@
+---
+agent: claude (Claude Opus 5.5, Claude Code, aisw profile 4; orchestrating opencode workers through the opencode MCP)
+started: 2026-12-01 03:22 CET (session a08ddf89, after the /goal "keep going until fully functional without bugs on windows and linux")
+task: SMOO-Plus fully working on Windows (Proton-GE) and Linux: remaining bugs, player-path tests, soak tests
+ended: 2026-12-01 08:05 CET
+tags: [#bugfix, #test]
+---
+
+## Summary
+Owner set /goal: "keep going until fully functional without bugs on windows and linux". Picked up the open items of
+sessions/2026-11-30/230506-claude-smoo-windows-forks.md and hunted for more bugs with player-path tests.
+
+## Workers (opencode MCP, model opencode-go/deepseek-v4.1-flash#max; briefs ~/sopr-wk/briefs/)
+- W-T `wt-hleid` (clone ~/sopr-wk/wt-hleid): modded library id covers the HLE_FUNC list -> merged 03d3f73.
+- W-U `wu-winezig`: Windows release compiles with `zig clang` + zig cc's flags under Wine only -> merged 575f56e
+  (objects byte-identical to zig cc's).
+- W-V `wv-fsreboot` (clone ~/sopr-wk/wv-fsreboot): fs_reset closes live IFile/IDirectory host handles -> merged a5f0126.
+- W-W `ww-bsdreboot`: "Restart game" hang on a blocked socket + mods.c log separator -> merged 0f74aa3.
+- W-X `wx-rebootheap`: host threads quiesced before backend_reset -> merged d40c2bd.
+- W-Y `wy-modreboot` (first run stalled ~2 h with a partial diff, relaunched as wy-modreboot-2): loader host data
+  reset on reboot -> merged e700a03. W-Z `wz-zigslim` (first run stalled, relaunched): slim zig headers -> 6f70308.
+- W-AA `waa-overrides`: hle_override dedupe -> 47c6b15 (its audit: real callers register once per process; only a
+  debug hook re-registered per boot, so W-Y's "FATAL after ~100 restarts" was overstated).
+
+## Tests
+- Linux AppImage (CI 46542387455, b81f58d), fresh root `~/sopr-test-lin/root` (no libraries): `--prepare` built the
+  vanilla + fork-mod library with the bundled zig in 503 s; the mod library's f_70042f05ec_original calls
+  hle_lookup_impl (W-R fix in the packaged generator); boot with the mod: Cap Kingdom 60 FPS, "Successful
+  Connection" to 127.0.0.1:1031. (Screenshots need `<root>/build/` to exist: mkdir isn't recursive - test quirk.)
+- **Bug found: "Restart game" hangs forever with SMOO-Plus connected** (Linux, checkout app + ~/sopr-test-srf,
+  ODYSSEY_REBOOT_AT=1500): `[reboot] still waiting for 1 guest threads` for 120 s - the mod's recv thread blocked in a
+  host recv() on a blocking socket; bsd.c's comments claim kernel_stop_threads calls bsd_reboot_stop first ("main.c's
+  reboot_hooks") but that wiring never existed (625047c). -> W-W.
+- Server kill/restart (second Sanae server on 127.0.0.1:1032, scratchpad srv1032): the mod logs "Receiving Packet
+  Failed", retries "Failed to connect" every few seconds, reconnects when the server is back, game keeps running.
+- Windows (CI zip b81f58d = app5, Proton-GE, root ~/sopr-test-win/root): kingdom tour Cap -> Cascade -> Sand -> Wooded
+  with the fork mod connected: every kingdom loaded, no FATAL, ~58-60 FPS (faster than the 11-30 FPS measured
+  yesterday - warm caches). The Seaside flight then waited for input (scripted A presses ended): test design.
+- check_vanilla after W-T: 0 differing files.
+
+- After W-W (0f74aa3): Linux reboot with the mod got past the threads (31 stopped in 27 ms) and then crashed:
+  `signal 11` in a host thread, renderer_tick -> adpcm_next (audio.c:130) reading the guest heap after backend_reset
+  -> vk_exec_reset unmapped the placed heap (VK_EXT_map_memory_placed, Linux only; Windows imports host memory).
+  **Vanilla reboot crashes the same way** (pre-existing). -> W-X d40c2bd: quiesce host threads before backend_reset.
+  Vanilla Linux, two reboots in one run: torn down in 72 / 111 ms, title screen back each time.
+- Windows CI zip of 0f74aa3 (app6, root rebuilt with llvm-mingw for the new id): reboot with the mod tears down in
+  343 ms (19 hooks) and boots, but `[rtld] g_pAutoLoadList can't be at 0x7003f32020` -> the mod doesn't run after a
+  reboot (loader.c g_host_data never cleared). -> W-Y.
+- Windows CI zip of 575f56e (app7b), fresh root `~/sopr-test-win/root2`, bundled zig under Proton: W-U's clang mode
+  compiled every vanilla and mod file except `main_sites.c`: the slim zig (tools/zig_slim.sh) ships 14 headers, no
+  stdio.h, which gen.py's code-mod *_sites.c include. **Real Windows too** (earlier tests used llvm-mingw). -> W-Z.
+
+## Commits (local, branch smoo-plus; pushed to fork ci/smoo-plus: 0f74aa3 run 46567890701, 575f56e run 46570993153)
+a5f0126 fs reboot closes host handles (W-V) · 03d3f73 modded library id covers the HLE_FUNC list (W-T; GAMELIB_ID
+changes, test libraries rebuild) · 0f74aa3 reboot shuts host sockets as unwinding starts (W-W; + mods.c log separator)
+· 575f56e Wine: zig clang + zig cc's flags (W-U) · d40c2bd reboot quiesces host threads before backend_reset (W-X).
+
+## Final tests (2026-12-01 07:30-07:55)
+- Windows players' build: CI zip of 6f70308 (app8), empty root `~/sopr-test-win/root2`, no ODYSSEY_CC: bundled zig in
+  clang mode built vanilla + mod library, 754 files in 537 s.
+- Windows, that root: mod boots, connects; ODYSSEY_REBOOT_AT=1500 -> torn down in 400 ms, mod's aliases mapped again,
+  reconnects, Cap Kingdom.
+- Linux (checkout HEAD): same reboot with the mod -> 155 ms, mod back with HUD (frame_03600).
+- Cross-play + restart (scratch cross_reboot.sh): Linux screen "SrWin connected / disconnected / connected", 2P Speedrun.
+- Live smoo.it piplup.smoo.it:1028 (name typed via swkbd, sfdnsres): RecompWin + RecompLin see each other (Linux
+  screenshot: "RecompWin connected", tag, 2P Speedrun). ~3 min, clean end.
+- CI: 0f74aa3 46567890701, 575f56e 46570993153, 6f70308 46590300034 green; 47c6b15 46594384249 (final).
+- Docs: SMOO-PLUS-PORT.md "Restart game, the players' build on both systems, live smoo.it (2026-12-01)".
+
+## Next
+- Not verified: regional-coin sync; real Windows hardware; macOS code mods (off).
+- Owner: merge/release decisions (nothing pushed beyond the fork's ci/smoo-plus).

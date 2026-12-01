@@ -1,25 +1,33 @@
 # Agent Handoff
-Last updated: 2026-12-01 01:25 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
+Last updated: 2026-12-01 08:00 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
 
 ## Active Work
 - **SMOO-Plus SR-1.0.0 on Linux and Windows** (branch `smoo-plus`; local commits, also pushed to the owner's fork
   `mitch030504/super-odyssey-pc-recomp` branch `ci/smoo-plus` for CI builds - standing permission, never origin/main).
-  - Last session: [sessions/2026-11-30/230506-claude-smoo-windows-forks.md](sessions/2026-11-30/230506-claude-smoo-windows-forks.md)
-    (session 05161851 in aisw profile 3 hit the usage limit at 22:32 CET; resumed in profile 4 at 23:00).
-  - Windows under Proton-GE: vanilla and the SR mod's library build there with `ODYSSEY_CC=<llvm-mingw UCRT clang>`
-    (bundled zig can't run under Wine: NtLockFile); the app boots but runs at 2-3 FPS (upstream v1.0.8 the same: Wine,
-    not this branch). Official SMOO-Plus builds crashed on Windows (svc 0x74 alias) -> refused cleanly since e4d03f2.
-  - **SMOO-Plus works on Windows (under Proton) and cross-plays with Linux**: the fork build "SMOO-Plus SR-1.0.0
-    (recomp fork)" (fe0c76d5, 01f9531) needed 45d63c1 (packaged generators lacked the HLE_FUNC list) and b81f58d (fs never
-    closed guest files' host fds). Verified with CI zip of b81f58d: NVN, connect, Cap Kingdom, settings.byml rewrite,
-    Windows + Linux clients see each other (screenshot: "SrWin connected", "2P Speedrun"). Official SR-1.0.0 on
-    Windows: refused cleanly (e4d03f2). Test roots: `~/sopr-test-win/root` (Windows, fork mod; official one in
-    `~/sopr-test-win/mods-aside`), `~/sopr-test-srf` (Linux fork; app `~/sopr-test-141/build-ws`).
+  - Last session: [sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md](sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md)
+    (owner /goal: "keep going until fully functional without bugs on windows and linux").
+  - **State: no known bug on Linux or Windows (Proton) for the fork build.** Verified this session: players' builds from
+    CI packages on empty data roots (Linux AppImage; Windows zip with the bundled zig under Proton), the mod connects,
+    "Restart game" with the mod on both (was: hang, Linux crash - vanilla too -, mod not back), server drop/reconnect,
+    Windows kingdom tour, Windows + Linux cross-play across a Windows restart, live smoo.it (piplup.smoo.it:1028) with a
+    Windows and a Linux client. Details: docs/SMOO-PLUS-PORT.md "Restart game, the players' build on both systems".
+  - Not verified: regional-coin sync, real Windows hardware (Proton only), macOS code mods (off).
+  - Test roots: Linux `~/sopr-test-srf` (app `~/sopr-test-141/build-ws`, libraries for GAMELIB_ID a2bcc5d4444c7f68),
+    `~/sopr-test-lin/root` (AppImage of b81f58d; old id now); Windows `~/sopr-test-win/root2` (player-built by the CI
+    zip of 6f70308 = `~/sopr-test-win/app8`), `~/sopr-test-win/root` (llvm-mingw-built, CI zip of 0f74aa3 = app6).
+    Local Sanae servers 127.0.0.1:1031 / 1027 (old sessions' scratchpads; gone after a reboot).
   - Nothing running at handoff (no workers, no background jobs).
   - The checkout has an untracked `extracted -> ~/sopr-test-100/extracted` symlink (needed by `make codemod`/gen);
     it is NOT git-ignored: never `git add -A` in the checkout while it is there (or delete it).
 
 ## Recent Completions
+- [2026-12-01 claude] Windows + Linux cross-play across a restart; live smoo.it with Windows + Linux clients; docs #test
+- [2026-12-01 claude/opencode W-Z] 6f70308 slim zig ships every header gen.py can emit (mod library: stdio.h) #bugfix
+- [2026-12-01 claude/opencode W-Y/W-AA] e700a03 mod runs again after Restart game (host data reset); 47c6b15 overrides #bugfix
+- [2026-12-01 claude/opencode W-X] d40c2bd Restart game: host threads quiesced before the heap goes (Linux crash, vanilla too) #bugfix
+- [2026-12-01 claude/opencode W-U] 575f56e Windows release compiles under Wine/Proton (zig clang + zig cc's flags) #bugfix
+- [2026-12-01 claude/opencode W-W] 0f74aa3 Restart game no longer hangs on a blocked socket call (rt_unwind_hook) #bugfix
+- [2026-12-01 claude/opencode W-T/W-V] 03d3f73 mod lib id covers the HLE_FUNC list; a5f0126 fs handles closed on reboot #bugfix
 - [2026-12-01 claude/opencode W-S] b81f58d fs closes IFile/IDirectory host handles (Windows DeleteFile abort) #bugfix
 - [2026-12-01 claude] SMOO-Plus fork build runs on Windows under Proton; Windows + Linux cross-play; official refused #test
 - [2026-12-01 claude/opencode W-R] 45d63c1 packages ship gamelib-src/hle_funcs.txt; gen.py --hle-funcs, fails loudly #bugfix
@@ -51,11 +59,8 @@ Last updated: 2026-12-01 01:25 CET by claude (Claude Opus 5.5, Claude Code, aisw
 
 ## Pending Decisions
 - smoo.it live tests: allowed (owner, 2026-11-30 21:41).
-- Owner: should the shipped Windows build work under Wine/Proton (compile with `zig clang` + zig cc's flags instead of
-  `zig cc`, or fall back to that when zig's cache lock fails)? Real Windows is unaffected.
 - macOS code mods: still off.
-- Follow-up (small): `tools/hle_funcs.py` is not in the Makefile's GAMELIB_SRCS, and the mod library id doesn't
-  include the HLE_FUNC list - a runtime change that adds an HLE_FUNC wouldn't rebuild players' mod libraries. Cross-play with Ryujinx / Switch is the owner's test.
+- Cross-play with Ryujinx / Switch is the owner's test.
 
 ## Key Context
 - Read `docs/AI-HANDOFF.md` first (rules: no push/publish, never the owner's install/saves). **Owner has no Steam Deck.**

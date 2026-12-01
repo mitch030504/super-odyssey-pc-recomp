@@ -30,13 +30,17 @@ release readiness.
 | fs: close guest files' host handles (W-S) | done b81f58d | W-S + claude | 2026-12-01 |
 | Windows: SMOO fork build plays under Proton (NVN, connect, Cap Kingdom, settings rewrite) | done (CI zip of b81f58d) | claude | 2026-12-01 |
 | Windows + Linux SMOO clients on one server | done (local server; see each other) | claude | 2026-12-01 |
-| GAMELIB_SRCS lacks tools/hle_funcs.py; mod lib id lacks the HLE_FUNC list | pending (small) | — | — |
+| Mod lib id covers the HLE_FUNC list (W-T) | done 03d3f73 | W-T + claude | 2026-12-01 |
+| "Restart game": hang on a blocked socket (W-W), Linux heap crash incl. vanilla (W-X), mod not back (W-Y), fs handles (W-V), overrides (W-AA) | done 0f74aa3 d40c2bd e700a03 a5f0126 47c6b15; verified Linux + Windows | workers + claude | 2026-12-01 |
+| Windows players' build: slim zig lacked stdio.h for a mod's *_sites.c (W-Z) | done 6f70308; player-built root under Proton | W-Z + claude | 2026-12-01 |
+| Linux AppImage players' build with the mod (fresh root) | done (CI of b81f58d) | claude | 2026-12-01 |
+| Cross-play Windows + Linux with a restart; live smoo.it Windows + Linux | done (piplup.smoo.it:1028) | claude | 2026-12-01 |
 | Release: macOS code mods | pending (off) | — | — |
-| Shipped zig under Wine/Proton (NtLockFile) | owner decision | — | — |
+| Shipped zig under Wine/Proton (NtLockFile) (W-U) | done 575f56e (zig clang + zig cc's flags, byte-identical objects) | W-U + claude | 2026-12-01 |
 | Cross-play with Ryujinx / Switch on one server | pending (owner) | — | — |
 
 ## Blockers
-- None for SMOO on Linux. Live smoo.it sessions need the owner's OK each time.
+- None for SMOO on Linux or Windows (Proton). Live smoo.it sessions: standing owner permission (2026-11-30 21:41).
 
 ## Key Decisions
 - Nextendo dropped, code removed → `decisions/2026-11-30-nextendo-dropped.md` (supersedes `2026-11-30-nextendo-client.md`)

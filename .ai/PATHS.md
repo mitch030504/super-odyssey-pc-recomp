@@ -14,7 +14,8 @@
 - `runtime/ui/` — ImGui menus (`menu.mm`, `option_rows.mm`, `osk.mm`, `setup.mm`), translations `lang/`
 - Code mods: `runtime/codemod.c/.h` (known-mod table, ids, `alias64k` / `codemod_runs_on`: which run on Windows),
   `codemod_sites.c` (live sites), `rtld.c` (LibHakkun's OS edges), `codemod_modules.c`, `gamelib_codemod.h`,
-  `platform/windows_mem.c` (Windows guest window: placeholders, section views, RW aliases; `make test-win-alias`)
+  `platform/windows_mem.c` (Windows guest window: placeholders, section views, RW aliases; `make test-win-alias`),
+  `loader_hostdata.c` (host-provided data symbols such as g_pAutoLoadList; cleared on reboot)
 - `runtime/platform/` — `linux.c`, `windows.c`, `macos.c` (incl. shared/alias mappings on Linux)
 - `tools/` — `gen.py`, `lifter.py`, `analyze.py`, `nso.py` (the recompiler), `mod_sites.py` (code-mod manifests),
   `codemod_base.py`, `codemod_hash.py`, `codemod_hash_manifest.py`, `gamelib_entry.c`, `deck_dev.sh`, `release.sh`;
