@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Code mods: a manifest's hash in hex, as runtime/codemod.c manifest_hash has it (the Makefile's CODEMOD_MANIFEST).
+"""Code mods: a manifest's part of the modded library's id, 16 hex digits, as runtime/codemod.c codemod_lib_id has it
+(the Makefile's CODEMOD_MANIFEST).
 
 runtime/codemod.c hashes the generator's --sites file with gamebuild.c's hash2 (two FNV-1a 64 lanes with different seeds)
-and takes the first lane, printed with %016llx: what the modded library's id carries (runtime/codemod.h
-codemod_lib_id). One of the two lanes never reaches the id, so this prints that one. Run by python3, the system's; the
-Makefile runs it on the manifest the `make gen CODEMOD=` gives (SITES=).
+and takes the first lane; codemod_lib_id then folds in the runtime's HLE_FUNC names a code mod's sdk takes - the list's
+hash (tools/hle_funcs.py --hash runtime, runtime/codemod.h HLE_FUNCS_HASH) - with xor, and prints the 16 hex digits. It is
+called with both; without the list's hash it prints the manifest's hash alone (what the fold's second operand is). Run by
+python3, the system's; the Makefile runs it on the manifest the `make gen CODEMOD=` gives (SITES=).
 """
 import sys
 
@@ -24,8 +26,8 @@ def hash2(data):
 
 
 def main():
-    if len(sys.argv) != 2:
-        print('codemod_hash_manifest.py <manifest>', file=sys.stderr)
+    if len(sys.argv) not in (2, 3):
+        print('codemod_hash_manifest.py <manifest> [<hle funcs hash, 16 hex>]', file=sys.stderr)
         return 2
     try:
         with open(sys.argv[1], 'rb') as f:
@@ -33,7 +35,14 @@ def main():
     except OSError as e:
         print(f'codemod_hash_manifest.py: {e}', file=sys.stderr)
         return 1
-    print(f'{hash2(data)[0]:016x}')
+    part = hash2(data)[0]
+    if len(sys.argv) == 3:
+        try:
+            part ^= int(sys.argv[2], 16)
+        except ValueError:
+            print(f'codemod_hash_manifest.py: {sys.argv[2]}: not a hex hash', file=sys.stderr)
+            return 2
+    print(f'{part:016x}')
     return 0
 
 

@@ -29,7 +29,7 @@ import unicorn as uc
 from unicorn import arm64_const as A
 
 from analyze import eh_frame_functions
-from hle_funcs import hle_func_names, read_names as read_hle_funcs
+from hle_funcs import hle_func_names, mod_call_names, read_names as read_hle_funcs
 from lifter import Insn, Lifter, Unsupported, bits, emit_asm_batch, hx, sext
 from nso import Nso, R_AARCH64_RELATIVE
 
@@ -850,9 +850,10 @@ def main():
             names = set(hle_func_names(rt))
             where = os.path.normpath(rt)
         # (only the families a code mod calls that the SDK's own start-up doesn't: nifm's network state, swkbd's
-        # keyboard, NVN's bootstrap - replacing every HLE_FUNC body hangs the SDK's init in its own internal calls)
-        mod_calls = ('_ZN2nn4nifm', '_ZN2nn5swkbd', 'nvnBootstrapLoader', 'nvnDeviceGetProcAddress')
-        if not any(name.startswith(mod_calls) for name in names):
+        # keyboard, NVN's bootstrap - replacing every HLE_FUNC body hangs the SDK's init in its own internal calls;
+        # tools/hle_funcs.py's mod_call_names: one copy of the tuple, and the one the modded library's id hashes)
+        mod_calls = set(mod_call_names(names))
+        if not mod_calls:
             # (an empty list is the old bug: the library's SDK bodies run the console's code and the mod aborts at boot)
             print(f'{args.name}: a code mod\'s sdk needs the runtime\'s HLE_FUNC names (nn::nifm, nn::swkbd,'
                   f' nvnBootstrapLoader, nvnDeviceGetProcAddress) and {where} has none: a package ships them as'
@@ -860,7 +861,7 @@ def main():
                   f' runtime/ next to tools/', file=sys.stderr)
             sys.exit(1)
         for name, info, shndx, value, size in m.nso.syms:
-            if shndx and name in names and name.startswith(mod_calls) and args.base + value not in hle:
+            if shndx and name in mod_calls and args.base + value not in hle:
                 m.hle_dyn[args.base + value] = name
         print(f'{args.name}: {len(m.hle_dyn)} functions the runtime implements by name: their bodies call it',
               file=sys.stderr)

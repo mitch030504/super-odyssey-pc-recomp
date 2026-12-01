@@ -9,13 +9,21 @@ gamelib-src/hle_funcs.txt; gen.py reads it with --hle-funcs.
 
     python3 tools/hle_funcs.py <runtime dir> <out file>   # a package: gamelib-src/hle_funcs.txt
     python3 tools/hle_funcs.py <runtime dir>              # print them
+    python3 tools/hle_funcs.py --hash <runtime dir>       # 16 hex digits: the code mod's names, hashed (the library's id)
 """
+import hashlib
 import os
 import re
 import sys
 
 # gen.py's pattern and files: HLE_FUNC("symbol", ...) in the runtime's .c files (hle.h's macro)
 HLE_FUNC_RE = re.compile(r'HLE_FUNC\("([^"]+)"')
+
+# The families of HLE_FUNC names a code mod's sdk takes, and gen.py gives the runtime's bodies to: only these. The mod
+# calls nn::nifm's network functions, nn::swkbd's keyboard and NVN's bootstrap itself, and replacing every HLE_FUNC body
+# hangs the SDK's own start-up in its internal calls (gen.py; docs/SMOO-PLUS-PORT.md). The one copy of the tuple: gen.py
+# and the modded library's id both use mod_call_names.
+MOD_CALL_FAMILIES = ('_ZN2nn4nifm', '_ZN2nn5swkbd', 'nvnBootstrapLoader', 'nvnDeviceGetProcAddress')
 
 HEADER = ('# The functions the runtime implements itself (HLE_FUNC("...") in runtime/**/*.c), for gen.py --hle-funcs:\n'
           '# a code mod\'s sdk gets these bodies instead of the console\'s (tools/hle_funcs.py writes this file).\n')
@@ -32,6 +40,23 @@ def hle_func_names(runtime_dir):
     return sorted(names)
 
 
+def mod_call_names(names):
+    """The names of `names` that a code mod's sdk takes: those in MOD_CALL_FAMILIES, sorted (gen.py's bodies, the id)."""
+    return sorted(name for name in names if name.startswith(MOD_CALL_FAMILIES))
+
+
+def mod_call_names_hash(names):
+    """The 16 hex digits the modded library's id carries for that list (runtime/codemod.h HLE_FUNCS_HASH).
+
+    The exact bytes hashed: each name mod_call_names(names) gives (sorted), then a newline ("\\n"); sha256 of that UTF-8
+    text; its first 16 hex digits. The names alone are hashed, not this file or the family tuple: what the generated sdk
+    gets is those bodies, so a name added or removed is another library, while a change that leaves them as they are
+    isn't. Empty list: sha256 of no bytes (e3b0c44298fc1c14).
+    """
+    text = ''.join(name + '\n' for name in mod_call_names(names))
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
+
+
 def read_names(path):
     """The names in a file this script wrote (one per line; '#' lines are comments) - gen.py --hle-funcs."""
     names = []
@@ -44,10 +69,14 @@ def read_names(path):
 
 
 def main(argv):
-    if len(argv) not in (2, 3):
-        print('usage: tools/hle_funcs.py <runtime dir> [<out file>]', file=sys.stderr)
+    args = argv[1:]
+    want_hash = bool(args) and args[0] == '--hash'  # (the modded library's id: the Makefile's HLE_FUNCS_HASH)
+    if want_hash:
+        args = args[1:]
+    if len(args) not in (1, 2) or (want_hash and len(args) != 1):
+        print('usage: tools/hle_funcs.py [--hash] <runtime dir> [<out file>]', file=sys.stderr)
         return 2
-    rt = argv[1]
+    rt = args[0]
     if not os.path.isdir(rt):
         print(f'hle_funcs.py: {rt}: no such folder (the runtime\'s sources: the checkout\'s runtime/)', file=sys.stderr)
         return 1
@@ -55,15 +84,22 @@ def main(argv):
     if not names:
         print(f'hle_funcs.py: {rt}: no HLE_FUNC("...") in its .c files: a package would ship an empty list', file=sys.stderr)
         return 1
+    if want_hash:
+        if not mod_call_names(names):
+            print(f'hle_funcs.py: {rt}: none of the code mod\'s families ({" ".join(MOD_CALL_FAMILIES)}) is an '
+                  f'HLE_FUNC: the modded library\'s id would cover no list', file=sys.stderr)
+            return 1
+        sys.stdout.write(mod_call_names_hash(names) + '\n')
+        return 0
     text = ''.join(n + '\n' for n in names)
-    if len(argv) == 2:
+    if len(args) == 1:
         sys.stdout.write(text)
         return 0
     try:
-        with open(argv[2], 'w', newline='\n') as f:  # (LF: the file is read by line on every platform)
+        with open(args[1], 'w', newline='\n') as f:  # (LF: the file is read by line on every platform)
             f.write(HEADER + text)
     except OSError as e:
-        print(f'hle_funcs.py: {argv[2]}: {e}', file=sys.stderr)
+        print(f'hle_funcs.py: {args[1]}: {e}', file=sys.stderr)
         return 1
     return 0
 

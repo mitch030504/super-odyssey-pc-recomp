@@ -45,6 +45,17 @@ GEN_OBJ  := $(patsubst %.c,$(B)/obj/%.o,$(patsubst $(GEN)/%,%,$(GEN_SRC))) $(B)/
 # subsdk4 is not one of them: it is $(GEN)/subsdk4, and goes into the mod's own library (below), never into the vanilla one.
 GEN_MODS := $(foreach m,main subsdk0 sdk,$(if $(wildcard $(GEN)/$(m)/*.c),$(m)))
 
+# The runtime's HLE_FUNC names a code mod's sdk takes (tools/hle_funcs.py's mod_call_names), hashed: the modded library's
+# id carries it (runtime/codemod.h HLE_FUNCS_HASH: sha256 of the sorted names, one per line, 16 hex digits). A runtime
+# that adds or removes one of those names makes another library for the mod; the objects that use the hash depend on
+# what it is made from (HLE_FUNCS_SRCS), so `make` compiles them again.
+# Python 3 for it: the checkout's tools/venv (setup_windows.ps1), the generator's build/gen-venv (make gen-helper), else
+# PATH's python3 (the Windows CI job's setup-python): tools/hle_funcs.py needs only the standard library.
+HLE_FUNCS_PY   := $(firstword $(wildcard tools/venv/bin/python) $(wildcard tools/venv/Scripts/python.exe) \
+                    $(wildcard build/gen-venv/bin/python) $(wildcard build/gen-venv/Scripts/python.exe) python3)
+HLE_FUNCS_HASH := $(shell $(HLE_FUNCS_PY) tools/hle_funcs.py --hash runtime 2>/dev/null)
+HLE_FUNCS_SRCS := tools/hle_funcs.py $(wildcard runtime/*.c runtime/*/*.c runtime/*/*/*.c)
+
 # Code mods (runtime/codemod.h): `make gen CODEMOD=<the mod's exefs/subsdk4> [SITES=<its manifest>]` generates the mod's
 # code too, and `make codemod-libs` (the same CODEMOD= SITES=) links it as ONE library next to the vanilla one. All of
 # it in one command: `make codemod CODEMOD=... SITES=...` (the vanilla app and library too, then both).
@@ -61,10 +72,11 @@ CODEMOD   ?=
 SITES     ?=
 CODEMOD_A := $(abspath $(CODEMOD))
 SITES_A   := $(if $(SITES),$(abspath $(SITES)),)
-# the mod's sha256 (tools/codemod_hash.py), and its manifest's hash (16 hex digits: tools/codemod_hash_manifest.py,
-# runtime/codemod.c manifest_hash's, gamebuild.c's hash2)
+# the mod's sha256 (tools/codemod_hash.py), and its manifest's part of the id (16 hex digits: tools/codemod_hash_manifest.py
+# hashes the manifest as runtime/codemod.c manifest_hash does with gamebuild.c's hash2, then folds in HLE_FUNCS_HASH as
+# codemod_lib_id does)
 CODEMOD_SHA := $(if $(CODEMOD_A),$(shell python3 tools/codemod_hash.py "$(CODEMOD_A)" 2>/dev/null))
-CODEMOD_MANIFEST := $(if $(SITES_A),$(shell test -f "$(SITES_A)" && python3 tools/codemod_hash_manifest.py "$(SITES_A)" 2>/dev/null))
+CODEMOD_MANIFEST := $(if $(SITES_A),$(shell test -f "$(SITES_A)" && $(HLE_FUNCS_PY) tools/codemod_hash_manifest.py "$(SITES_A)" "$(HLE_FUNCS_HASH)" 2>/dev/null))
 SITES_ARG := $(if $(SITES_A),--sites $(SITES_A))
 # subsdk4's base (0x7003800000 on 1.0.0): the command, run once with CODEMOD set (make gen, codemod-libs: they need
 # extracted/exefs/ and the mod): "" without CODEMOD, so nothing runs
@@ -176,10 +188,12 @@ GAMELIB_ID := $(shell (cat $(GAMELIB_SRCS); echo '$(GENFLAGS)') | tr -d '\015' |
 
 # The code mod's library (GAMELIB's own extension: .so, .dylib, .dll) and its id - codemod.h codemod_lib_id's, byte for
 # byte: this build's id for gamelib_id (GAMELIB_ID, then the CPU level as runtime/gamelib.c gives it: CODEMOD_CPU),
-# "-", the mod's sha256 (64 hex digits), "-", the manifest's hash (16). runtime/codemod.c makes the same at run time
-# (tools/codemod_hash.py and tools/codemod_hash_manifest.py are its two hashes), so the mod loads this library.
+# "-", the mod's sha256 (64 hex digits), "-", the manifest's part (16: its hash xor HLE_FUNCS_HASH). runtime/codemod.c
+# makes the same at run time (tools/codemod_hash.py and tools/codemod_hash_manifest.py are its two hashes, and the
+# runtime has the HLE_FUNCS_HASH compiled in), so the mod loads this library. Without a manifest the part is the list's
+# hash alone (codemod_lib_id's 0 xor it); 0 only if no python3 made it, which a code mod's build needs anyway.
 CODEMOD_LIB    := $(B)/odyssey_game-$(strip $(shell echo '$(CODEMOD_SHA)' | cut -c1-8))$(suffix $(notdir $(GAMELIB)))
-CODEMOD_LIB_ID := $(GAMELIB_ID)$(if $(CODEMOD_CPU),-$(CODEMOD_CPU))-$(CODEMOD_SHA)-$(if $(CODEMOD_MANIFEST),$(CODEMOD_MANIFEST),0000000000000000)
+CODEMOD_LIB_ID := $(GAMELIB_ID)$(if $(CODEMOD_CPU),-$(CODEMOD_CPU))-$(CODEMOD_SHA)-$(if $(CODEMOD_MANIFEST),$(CODEMOD_MANIFEST),$(if $(HLE_FUNCS_HASH),$(HLE_FUNCS_HASH),0000000000000000))
 # the paths, one word each (a mod or manifest under a folder with a space), for `make gen`'s sub-make
 CODEMOD_SUBMAKE_ARGS := CODEMOD="$(CODEMOD_A)" SITES="$(SITES_A)"
 
@@ -217,6 +231,12 @@ $(B)/rt/gamelib.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"'
 $(B)/rt/gamebuild.o: $(GAMELIB_SRCS) Makefile
 $(B)/rt/gamebuild.o: RTFLAGS += -DGAMELIB_ID='"$(GAMELIB_ID)"' -DGAMELIB_CFLAGS='"$(strip $(filter-out -Iruntime,$(GENFLAGS)))"' \
                                 -DGAMELIB_SHARED='"$(GAMELIB_SHARED)"'
+# runtime/codemod.c's modded library id carries the runtime's HLE_FUNC list's hash (HLE_FUNCS_HASH, above): it is made
+# from runtime/'s sources, so a changed one compiles codemod.c again. (An explicit rule rather than a target-specific
+# RTFLAGS +=: RTFLAGS is simple, so that would compute the hash while parsing every make, even one that builds no code.)
+$(B)/rt/codemod.o: runtime/codemod.c $(RT_HDRS) $(HLE_FUNCS_SRCS) Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(RTFLAGS) -DHLE_FUNCS_HASH=0x$(if $(strip $(HLE_FUNCS_HASH)),$(HLE_FUNCS_HASH),$(error HLE_FUNCS_HASH: $(HLE_FUNCS_PY) tools/hle_funcs.py --hash runtime printed nothing (a Python 3: tools/venv, build/gen-venv or PATH)))ull -c $< -o $@
 
 $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 	@mkdir -p $(dir $@)
@@ -526,9 +546,10 @@ CODEMOD_TEST_SRC := tests/codemod_test.c
 CODEMOD_TEST_LIBS := runtime/codemod.c runtime/codemod_modules.c runtime/mods.c
 CODEMOD_TEST := $(B)/test_codemod$(if $(filter windows,$(PLATFORM)),.exe)
 $(CODEMOD_TEST): $(CODEMOD_TEST_SRC) $(CODEMOD_TEST_LIBS) runtime/codemod.h runtime/mods.h runtime/rt.h \
-		runtime/gamelib.h runtime/paths.h runtime/platform.h runtime/settings.h
+		runtime/gamelib.h runtime/paths.h runtime/platform.h runtime/settings.h $(HLE_FUNCS_SRCS) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Wno-unused-result -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-DHLE_FUNCS_HASH=0x$(if $(strip $(HLE_FUNCS_HASH)),$(HLE_FUNCS_HASH),$(error HLE_FUNCS_HASH: $(HLE_FUNCS_PY) tools/hle_funcs.py --hash runtime printed nothing))ull \
 		-o $@ $(CODEMOD_TEST_SRC) $(CODEMOD_TEST_LIBS) -lpthread
 
 # Linux only (macOS' and Windows' platforms aren't part of the app's parts the test stands in for)

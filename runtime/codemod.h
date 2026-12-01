@@ -72,7 +72,7 @@ typedef struct {
     uint8_t sha256[32];
     char sha[17];           // the first 8 bytes of its sha256 as hex (the modded library's file name)
     char sha256_hex[65];    // all of it (the library's id)
-    uint64_t manifest_hash;  // its manifest's (the sites), 0 with none yet (the library's id)
+    uint64_t manifest_hash;  // its manifest's (the sites), 0 with none yet (codemod_lib_id folds in HLE_FUNCS_HASH)
 } CodeModState;
 const CodeModState *codemod_state(void);
 // One snapshot at this start (main.c: before the setup or gamelib_load and loader_load, whose answers for a reboot depend
@@ -96,16 +96,27 @@ bool loader_set_host_data(const char *name, uint64_t addr);
 // ---- the modded game code library: its file name and id (runtime/gamelib.c)
 // Vanilla: odyssey_game.<ext> (GAMELIB_NAME). With the code mod: odyssey_game-<first 8 hex digits of its sha256>.<ext>,
 // next to it, so switching the mod on and off loads the one built and doesn't rebuild either. Its id (its .id file) adds
-// the mod's sha256 and the manifest's hash to the build's (gamelib_id): the manifest is the generator's --sites file,
-// whose sites make its code differ, so a changed manifest is another library (`make gen` builds it again, and only it).
+// the mod's sha256 and the manifest's part to the build's (gamelib_id): the manifest is the generator's --sites file and
+// the runtime's HLE_FUNC names a code mod's sdk takes (HLE_FUNCS_HASH below) - what the generator gets for the modded
+// modules beyond the build - so a changed manifest or list is another library (`make gen` builds it again, and only it).
 // The vanilla library keeps its id and its file.
 // One id everywhere: codemod_lib_id makes it, and the Makefile's -DCODEMOD_LIB_ID (tools/gamelib_entry.c) is the one it
-// would make (its -DGAMELIB_ID is this build's gamelib_id, its sha256 and manifest hash the same hex). Buffers for it:
+// would make (its -DGAMELIB_ID is this build's gamelib_id, its sha256 and manifest part the same hex). Buffers for it:
 // CODEMOD_ID_MAX bytes: "<build id>-<64 hex digits>-<16 hex digits>".
 #define CODEMOD_ID_MARK "-"
 #define CODEMOD_ID_TAIL (64 + 16 + 1 + 1)  // "-"<64 hex><"-"><16 hex>
 #define CODEMOD_ID_MAX 300                 // (a build id, and the tail: several times over)
-// <build id>"-"<sha256 as hex>"-"<manifest's hash, 16 hex>: a code mod's library's id. Returns its length.
+// The runtime's HLE_FUNC names a code mod's sdk takes (tools/hle_funcs.py's mod_call_names), hashed by that script
+// (`python3 tools/hle_funcs.py --hash runtime`: sha256 of the sorted names, one per line; 16 hex digits) and compiled
+// in by the Makefile (-DHLE_FUNCS_HASH=0x...ull): codemod_lib_id folds it (xor) into the id's 16-hex manifest part. A
+// runtime that adds or removes one of those names generates the sdk's bodies from another list, so players' existing
+// modded library was built for it and isn't loaded (the generator's --hle-funcs, gamelib-src/hle_funcs.txt). 0: a
+// compiler that wasn't given it (a test's own; the Makefile always passes it).
+#ifndef HLE_FUNCS_HASH
+#define HLE_FUNCS_HASH 0x0000000000000000ull
+#endif
+// <build id>"-"<sha256 as hex>"-"<manifest's hash xor HLE_FUNCS_HASH, 16 hex>: a code mod's library's id. Returns its
+// length.
 int codemod_lib_id(char *out, size_t cap, const char *build_id, const uint8_t sha256[32], uint64_t manifest);
 bool codemod_lib_name(char *out, size_t cap, const char *fx);  // odyssey_game-<fx>.<ext>
 // gamebuild.c's hash of a file (hash2), into h[2] (the seed for nothing)
@@ -115,8 +126,9 @@ void codemod_hash_file(uint64_t h[2], const char *path);
 // (gamebuild.c: the generator's --sites) and the library's id (manifest_hash) both look it up with this, so the file the
 // build reads is the one whose hash the game computes.
 bool codemod_manifest_path(const char *rel, char *out, size_t cap);
-// A code mod's library's id: the build's id, "-", 64 hex digits (the mod's sha256), "-", 16 (the manifest's hash). With a
-// code mod on, id_matches also says it is that mod's, for this build's generator sites; without one, any modded id is its
-// own (it was built: switching the mod off mustn't build it again). False: not a modded id at all.
+// A code mod's library's id: the build's id, "-", 64 hex digits (the mod's sha256), "-", 16 (the manifest's hash and
+// the HLE_FUNC list's, HLE_FUNCS_HASH, folded together). With a code mod on, id_matches also says it is that mod's, for
+// this build's generator sites and HLE_FUNC list; without one, any modded id is its own (it was built: switching the mod
+// off mustn't build it again). False: not a modded id at all.
 bool codemod_id_matches(const char *id);
 bool codemod_lib_for_id(const char *id, char sha[17]);  // its mod's first 8 hex digits

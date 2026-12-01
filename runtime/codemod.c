@@ -330,8 +330,9 @@ void codemod_scan(void) {
     else if (loader_nso_size(g_state.path) &&
              !subsdk4_fits(g_state.base, loader_nso_size(g_state.path), g_state.why, sizeof g_state.why))
         g_state.base = 0;
-    // The library it goes into: its id's tail (below: the mod's sha256, the manifest's hash). The manifest is the
-    // generator's --sites file, hashed as gamebuild.c hashes it: a changed one is another library, made again.
+    // The library it goes into: its id's tail (below: the mod's sha256, the manifest's part - its hash and the HLE_FUNC
+    // list's). The manifest is the generator's --sites file, hashed as gamebuild.c hashes it: a changed one is another
+    // library, made again.
     g_state.manifest_hash = manifest_hash(g_state.mod->manifest, NULL);
     for (int i = 0; i < 8; i++) snprintf(g_state.sha + 2 * i, 3, "%02x", g_state.sha256[i]);
     for (int i = 0; i < 32; i++) snprintf(g_state.sha256_hex + 2 * i, 3, "%02x", g_state.sha256[i]);
@@ -357,11 +358,14 @@ bool codemod_lib_name(char *out, size_t cap, const char *fx) {
 
 int codemod_lib_id(char *out, size_t cap, const char *build_id, const uint8_t sha256[32], uint64_t manifest) {
     // The build's id (and its CPU level: gamelib_id), and the modded library's own tail: the mod's sha256 and the
-    // manifest's hash, as lowercase hex. gamebuild.c / the Makefile compile it in and tools/gamelib_entry.c writes it in
-    // the library's .id file (-DCODEMOD_LIB_ID: the same string); with the mod on, this is the one the game looks for.
+    // manifest's part - the manifest's hash and the runtime's HLE_FUNC list's (HLE_FUNCS_HASH), both what the generator
+    // gets for the modded modules beyond the build - as lowercase hex. gamebuild.c / the Makefile compile it in and
+    // tools/gamelib_entry.c writes it in the library's .id file (-DCODEMOD_LIB_ID: the same string); with the mod on,
+    // this is the one the game looks for.
     char hex[65];
     for (int i = 0; i < 32; i++) snprintf(hex + 2 * i, 3, "%02x", sha256[i]);
-    return snprintf(out, cap, "%s%s%s-%016llx", build_id, CODEMOD_ID_MARK, hex, (unsigned long long)manifest);
+    return snprintf(out, cap, "%s%s%s-%016llx", build_id, CODEMOD_ID_MARK, hex,
+                    (unsigned long long)(manifest ^ (uint64_t)HLE_FUNCS_HASH));
 }
 
 // "<build id>-<64 hex digits>-<16 hex digits>", the build id this build's (gamelib_id, its CPU level too): where the tail

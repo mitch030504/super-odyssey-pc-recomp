@@ -733,8 +733,9 @@ bool gamebuild_run(const char *game_dir, const GameBuildOpts *o, char *why, size
     mkdir(work, 0755);
     // A code mod on (runtime/codemod.h): its subsdk4 is generated too, main and sdk again with the manifest's sites, and
     // the build is the mod's library - odyssey_game-<its first 8 hex digits>.<ext>, with its id (gamelib_id, "-", the
-    // mod's sha256, "-", the manifest's hash). The vanilla library is made again only when it isn't this build's (a first
-    // install, or another version), so switching the mod off later needs no build; the mod's build never touches it.
+    // mod's sha256, "-", the manifest's part: its hash and the runtime's HLE_FUNC list's). The vanilla library is made
+    // again only when it isn't this build's (a first install, or another version), so switching the mod off later needs
+    // no build; the mod's build never touches it.
     CodeModState cm = {0};
     bool havemod = codemod_build_plan(&cm, why, why_size);
     bool want_vanilla = true;

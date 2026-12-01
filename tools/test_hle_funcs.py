@@ -1,12 +1,15 @@
 """Checks of tools/hle_funcs.py and gen.py --hle-funcs: a packaged build's generator gives a code mod's sdk the
-runtime's HLE bodies (runtime/hle/hle.h; docs/AI-HANDOFF.md).
+runtime's HLE bodies (runtime/hle/hle.h; docs/AI-HANDOFF.md), and the modded library's id carries that list's hash.
 
     tools/venv/bin/python tools/test_hle_funcs.py [--sdk extracted/exefs/sdk]
                                                   [--sites data/mods/smoo-plus/SR-1.0.0-recomp.json]
 
 (a) the script's names are gen.py's walk (the same HLE_FUNC("...") regex over runtime/**/*.c) and include
-    nvnBootstrapLoader and nvnDeviceGetProcAddress;
-(b) gen.py on the game's sdk with --sites, run from a copy of tools/ whose parent has no runtime/ (a package:
+    nvnBootstrapLoader and nvnDeviceGetProcAddress; the code mod's families (mod_call_names) are the walk's, and gen.py
+    uses that one filter;
+(b) the code mod's hash (mod_call_names_hash, --hash): 16 hex digits, stable for a fixed list, unchanged by a name
+    outside the families, changed by one added or removed - end to end on a temporary runtime folder too;
+(c) gen.py on the game's sdk with --sites, run from a copy of tools/ whose parent has no runtime/ (a package:
     odysseygen/tools/gen.py next to no sources), writes the mod's nvnBootstrapLoader body as the runtime's
     (hle_lookup_impl("nvnBootstrapLoader") in f_<its address>_original) with --hle-funcs, and exits non-zero with the
     error instead of writing a library that can't run without it.
@@ -34,6 +37,8 @@ HLE_SYMBOLS = os.path.join(RUNTIME, 'hle', 'hle_symbols.txt')
 # gen.py's walk before tools/hle_funcs.py: the same files, the same regex. The script must give the same names.
 HLE_FUNC_RE = re.compile(r'HLE_FUNC\("([^"]+)"')
 FAMILIES = ('nvnBootstrapLoader', 'nvnDeviceGetProcAddress')  # (a code mod's SDK families this checks by name)
+# (tools/hle_funcs.py's one tuple: the prefixes a code mod's sdk takes; gen.py's bodies and the id's hash both use it)
+FAMILY_PREFIXES = ('_ZN2nn4nifm', '_ZN2nn5swkbd', 'nvnBootstrapLoader', 'nvnDeviceGetProcAddress')
 
 
 class Checker:
@@ -95,6 +100,15 @@ def check_script(checker, scratch, python):
     checker.check(names == sorted(expected), 'exactly the walk, sorted')
     for family in FAMILIES:
         checker.check(family in names, f'{family} in the list')
+    mod_calls = hle_funcs.mod_call_names(names)
+    checker.expect_equal(hle_funcs.MOD_CALL_FAMILIES, FAMILY_PREFIXES, 'the code mod\'s families (the one tuple)')
+    checker.check(mod_calls == sorted(set(mod_calls)) and mod_calls, f'the code mod\'s families: {len(mod_calls)} names')
+    checker.check(set(mod_calls) == {n for n in names if n.startswith(hle_funcs.MOD_CALL_FAMILIES)},
+                  'gen.py\'s filter is the walk\'s families (mod_call_names)')
+    with open(os.path.join(TOOLS, 'gen.py'), errors='replace') as h:
+        gen_src = h.read()
+    checker.check('mod_call_names(names)' in gen_src and 'mod_calls = (' not in gen_src,
+                  'gen.py uses the one filter, with no family tuple of its own')
     out = os.path.join(scratch, 'hle_funcs.txt')
     result = run([python, os.path.join(TOOLS, 'hle_funcs.py'), RUNTIME, out])
     checker.expect_equal(result.returncode, 0, 'the script writes the file')
@@ -105,8 +119,55 @@ def check_script(checker, scratch, python):
     checker.check(missing.returncode != 0, 'a folder without the runtime exits non-zero')
 
 
+def check_hash(checker, scratch, python):
+    print('[b] the code mod\'s list, hashed (the modded library\'s id: runtime/codemod.h HLE_FUNCS_HASH)')
+    base = ['_ZN2nn4nifm10InitializeEv',
+            '_ZN2nn5swkbd12ShowKeyboardEPNS0_6StringERKNS0_15ShowKeyboardArgE',
+            'nvnBootstrapLoader', 'nvnDeviceGetProcAddress']
+    h = hle_funcs.mod_call_names_hash(base)
+    checker.check(re.fullmatch(r'[0-9a-f]{16}', h) is not None, f'16 lowercase hex digits: {h}')
+    checker.expect_equal(hle_funcs.mod_call_names_hash(list(reversed(base))), h, 'stable for a fixed list (any order)')
+    checker.expect_equal(hle_funcs.mod_call_names_hash(base + ['_ZN2nn3vi11GetDisplayIdEv']), h,
+                         'unchanged by a name outside the families')
+    checker.check(hle_funcs.mod_call_names_hash(base + ['_ZN2nn4nifm99AnotherFunctionEv']) != h,
+                  'changed by a family name added')
+    checker.check(hle_funcs.mod_call_names_hash(base[:-1]) != h, 'changed by a family name removed')
+
+    # end to end: a temporary runtime folder, as the Makefile asks the script for the id's hash
+    rt = os.path.join(scratch, 'rt')
+    os.makedirs(rt)
+    src = os.path.join(rt, 'hle.c')
+
+    def hash_of(body):
+        with open(src, 'w') as f:
+            f.write(body)
+        result = run([python, os.path.join(TOOLS, 'hle_funcs.py'), '--hash', rt])
+        checker.expect_equal(result.returncode, 0, f'--hash on {body.count("HLE_FUNC")} HLE_FUNC(s)')
+        return result.stdout.strip()
+
+    one = hash_of('HLE_FUNC("nvnBootstrapLoader", 1);\nHLE_FUNC("_ZN2nn4nifm10InitializeEv", 2);\n')
+    checker.expect_equal(one, hle_funcs.mod_call_names_hash(['nvnBootstrapLoader', '_ZN2nn4nifm10InitializeEv']),
+                         'the CLI prints the filtered list\'s hash')
+    checker.expect_equal(hash_of('HLE_FUNC("nvnBootstrapLoader", 1);\nHLE_FUNC("_ZN2nn4nifm10InitializeEv", 2);\n'
+                                 'HLE_FUNC("_ZN2nn3vi11GetDisplayIdEv", 3);\n'), one,
+                         'a non-family HLE_FUNC in the runtime: the same')
+    checker.check(hash_of('HLE_FUNC("nvnBootstrapLoader", 1);\nHLE_FUNC("_ZN2nn3vi11GetDisplayIdEv", 3);\n') != one,
+                  'a family HLE_FUNC removed from the runtime: another hash')
+    with open(src, 'w') as f:
+        f.write('HLE_FUNC("_ZN2nn3vi11GetDisplayIdEv", 1);\n')
+    no_family = run([python, os.path.join(TOOLS, 'hle_funcs.py'), '--hash', rt])
+    checker.check(no_family.returncode != 0 and not no_family.stdout.strip(),
+                  'HLE_FUNCs, none in the families: non-zero, no hash')
+    with open(src, 'w') as f:
+        f.write('# nothing\n')
+    empty = run([python, os.path.join(TOOLS, 'hle_funcs.py'), '--hash', rt])
+    checker.check(empty.returncode != 0 and not empty.stdout.strip(), 'no HLE_FUNC at all: non-zero, no hash')
+    checker.check(run([python, os.path.join(TOOLS, 'hle_funcs.py'), '--hash', RUNTIME, 'extra']).returncode != 0,
+                  '--hash with an output file: a usage error')
+
+
 def check_gen(checker, python, sdk, sites, scratch):
-    print('[b] gen.py on sdk with --sites from a copy of tools/ that has no ../runtime (a package)')
+    print('[c] gen.py on sdk with --sites from a copy of tools/ that has no ../runtime (a package)')
     pkg = os.path.join(scratch, 'pkg')
     copy_tools(os.path.join(pkg, 'tools'))
     checker.check(not os.path.exists(os.path.join(pkg, 'runtime')), 'the package folder has no runtime/')
@@ -175,6 +236,7 @@ def main():
     scratch = tempfile.mkdtemp(prefix='hle-funcs-')
     try:
         check_script(checker, scratch, python)
+        check_hash(checker, scratch, python)
         check_gen(checker, python, args.sdk, args.sites, scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)

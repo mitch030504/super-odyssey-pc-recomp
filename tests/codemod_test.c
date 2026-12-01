@@ -97,7 +97,11 @@ bool localization_ptbr_matches(int file, const char *host) {
 }
 
 // ---- runtime/gamelib.h's id (the modded library's id is made from it: runtime/codemod.c)
-const char *gamelib_id(void) { return "testbuild"; }
+// CODEMOD_TEST_BUILD_ID: the app's own (make's GAMELIB_ID, with its CPU level), to compare its id with the Makefile's.
+const char *gamelib_id(void) {
+    const char *e = getenv("CODEMOD_TEST_BUILD_ID");
+    return e && *e ? e : "testbuild";
+}
 
 // ---- runtime/settings.h's mods' switches: in memory (nothing is saved)
 static char g_off[8][512];
@@ -398,14 +402,63 @@ int main(void) {
               codemod_lib_name(lib, sizeof lib, st.sha) ? lib : "(none)");
         char id[CODEMOD_ID_MAX], sha[17];
         int len = st.mod ? codemod_lib_id(id, sizeof id, gamelib_id(), st.mod->sha256, st.manifest_hash) : 0;
-        check(len == (int)strlen("testbuild-") + 64 + 1 + 16 && (size_t)len < sizeof id,
-              "its library's id: %s (%d bytes: the build's, the sha256, the manifest's hash)", id, len);
-        check(codemod_id_matches(id), "and the id is this start's mod's (its base id and its sha256 and manifest's hash)");
+        check(len == (int)strlen(gamelib_id()) + 1 + 64 + 1 + 16 && (size_t)len < sizeof id,
+              "its library's id: %s (%d bytes: the build's, the sha256, the manifest's part)", id, len);
+        char want_tail[17];
+        snprintf(want_tail, sizeof want_tail, "%016llx",
+                 (unsigned long long)(st.manifest_hash ^ (uint64_t)HLE_FUNCS_HASH));
+        check(len > 16 && !strcmp(id + len - 16, want_tail),
+              "its manifest part is the manifest's hash xor the HLE_FUNC list's (%s): %s", want_tail,
+              len > 16 ? id + len - 16 : "(no id)");
+        check(codemod_id_matches(id),
+              "and the id is this start's mod's (its base id, its sha256, its manifest's part)");
         check(!codemod_id_matches("testbuild-03065ed42408b9f6") && !codemod_lib_for_id("nonsense", sha),
               "an id that isn't one (the build's alone, no sha256 and manifest) is none");
         codemod_scan();
         check(codemod_state()->mod && codemod_state()->base == ((SUBSDK0_BASE + 0x300000ull + SUBSDK4_ALIGN - 1) & ~(SUBSDK4_ALIGN - 1)),
               "codemod_scan: %s at the first boundary after the test's subsdk0 (%s)", codemod_state()->mod ? codemod_state()->mod->name : "(none)", codemod_state()->why);
+
+        // Its manifest there (the generator's --sites): its hash is in the id's manifest part too, folded with the
+        // HLE_FUNC list's (codemod_lib_id). 0 without one, so both must be checked.
+        if (st.mod) {
+            char mpath[700];
+            snprintf(mpath, sizeof mpath, "%s/%s", root, st.mod->manifest);
+            char mdir[700];
+            snprintf(mdir, sizeof mdir, "%s", mpath);
+            char *slash = strrchr(mdir, '/');
+            if (slash) *slash = 0;
+            mkdir_p(mdir);
+            // (CODEMOD_TEST_MANIFEST: the checkout's own manifest, for comparing the id with `make -n codemod`'s)
+            const char *from = getenv("CODEMOD_TEST_MANIFEST");
+            bool wrote = false;
+            FILE *mf = fopen(mpath, "wb");
+            if (mf) {
+                FILE *in = from && *from ? fopen(from, "rb") : NULL;
+                if (in) {
+                    char buf[4096];
+                    size_t n;
+                    while ((n = fread(buf, 1, sizeof buf, in)) > 0) fwrite(buf, 1, n, mf);
+                    fclose(in);
+                    wrote = true;
+                } else if (!from || !*from) {
+                    fputs("{\"sites\": []}\n", mf);
+                    wrote = true;
+                }
+                fclose(mf);
+            }
+            check(wrote, "its manifest at %s%s", mpath, from && *from ? " (the checkout's)" : "");
+            codemod_scan();
+            CodeModState with = *codemod_state();
+            check(with.mod && with.manifest_hash != 0, "with it there, its manifest's hash: %016llx",
+                  (unsigned long long)with.manifest_hash);
+            char id2[CODEMOD_ID_MAX], tail2[17];
+            int len2 = codemod_lib_id(id2, sizeof id2, gamelib_id(), with.sha256, with.manifest_hash);
+            snprintf(tail2, sizeof tail2, "%016llx",
+                     (unsigned long long)(with.manifest_hash ^ (uint64_t)HLE_FUNCS_HASH));
+            check(len2 == (int)strlen(gamelib_id()) + 1 + 64 + 1 + 16 && !strcmp(id2 + len2 - 16, tail2),
+                  "and its id is %s (that hash xor the HLE_FUNC list's: %s)", id2, tail2);
+            remove(mpath);
+        }
     }
 
     printf("%s: %d failed\n", g_fail ? "FAILED" : "PASSED", g_fail);
