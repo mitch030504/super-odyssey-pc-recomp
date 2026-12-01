@@ -98,3 +98,9 @@ changes, test libraries rebuild) · 0f74aa3 reboot shuts host sockets as unwindi
   W-AG PR 3 (rest, minimal churn vs PR 1/2). CI green each; in-game: upstream 1.1.0 restart = signal 11, PR 1 fine;
   PR 2 vanilla restarts fine; PR 3 off = vanilla library, on = mod + connect + restart.
 - Opened #222, #223, #224 on Simon3Sarkis/super-odyssey-pc-recomp (head branches pr/* on the fork).
+
+## Mismatched display settings (owner asked, 12:00)
+Scratch scripts mm_test.sh / proxy_run.sh / proxy/smoo_proxy.py (logging SMOO proxy 1033 -> 1031). Results as in
+docs/SMOO-PLUS-PORT.md "Mismatched display settings": all fine; the apparent puppet jitter was screenshot stalls + a
+reversing walker (proxy: smooth data; straight walk: smooth, 60 and 120 FPS); one unreproducible half-drawn coin
+counter; frame generation untestable under Proton (vanilla too).

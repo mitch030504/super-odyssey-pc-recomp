@@ -367,5 +367,16 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   (Winsock); fsp-srv: DeleteFile while the file is open -> 0xe02 (TargetLocked), after the guest's close and after a
   reboot -> 0, folders too (42/42); `wine_get_version` absent (the setup uses `zig cc`). tools/zig_slim.sh built the
   slim zig there with 35 headers (stdio.h included) and its end check compiled them.
+- *Mismatched display settings (2026-12-01, two clients on the local server, Linux):* 120 FPS + 21:9 + 2x resolution
+  against 60 FPS + 16:9 + handheld + 50%, and swapped; 4:3; 120 FPS 16:9. Connection, checkpoint sync and the event log
+  work across them; name tags sit on the right Mario at 16:9, 21:9 and 4:3; the mod's Debug Menu draws and pages at every
+  one (it is fixed-size ImGui: small on a 5120-wide internal picture - the mod's own). The other player's Mario moves
+  smoothly at 60 and at 120 FPS, the in-between draws included (8 consecutive 120 FPS frames: steady). A first look
+  suggested it jittered: that was the test - each screenshot stalls the presenter 0.25-0.5 s while the other client,
+  in real time, reversed direction every 0.67 s; a logging proxy showed the positions sent and received are smooth
+  (~10 units per packet at 60 Hz, identical on both sides), and a straight walk shows no jitter. Once (one run, five
+  120 FPS frames) A's coin counter was half drawn; four repeats with the same settings and timing and upstream itself
+  never showed it - not reproducible. Frame generation (Windows only): under Proton FSR frame generation + the FSR 3
+  upscaler crawls at 1-5 FPS and never engages, the vanilla game the same - not testable here, needs a Windows PC.
 - *Not verified:* macOS code mods (off); the whole game with a GPU on real Windows hardware (none here: the game ran
   under Proton, the Windows-specific runtime parts natively on the CI's Windows machine).

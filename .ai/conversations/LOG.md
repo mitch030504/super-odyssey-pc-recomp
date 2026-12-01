@@ -89,3 +89,8 @@ behind the switch; each CI-green (native Windows tests) and checked in the game.
 **Files:** sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md; ~/sopr-wk/pr{1,2,3}/
 **Next:** upstream review; owner's OK before pushing the switch to the fork's main / a 1.1.0.2 release.
 ---
+## 2026-12-01 12:30 CET - claude (Opus 5.5, profile 4) - multiplayer across mismatched display settings
+FPS 60/120, aspect 16:9/21:9/4:3, resolution 50%/2x, handheld/docked, two clients: sync, tags, menus, puppet motion
+fine (jitter = screenshot-stall artifact, proven with a logging proxy and straight walks). Frame generation not
+testable under Proton (vanilla the same). Docs: SMOO-PLUS-PORT.md.
+---
