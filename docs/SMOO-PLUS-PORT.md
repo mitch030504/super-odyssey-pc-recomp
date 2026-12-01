@@ -159,7 +159,7 @@ and no matching server release. Progress and test setup: "SR-1.0.0" below.
   Tower", its mod log "Sending packet: Checkpoint Get"; B's mod log "Received packet ... Type: 14 ... Checkpoint Get" and
   B's event log "SrA got the checkpoint Top-Hat Tower" (no "dropping" from its handler). The mod's own log comes from
   `tools/smoo/modlog.py` (the mod connects to a log server on 127.0.0.1:3080).
-- **Regional coins: not verified.** In scenario 1 (the test saves) Cap Kingdom has no purple coins; warped to scenario 2
+- **Regional coins: verified 2026-12-01** (Cascade, below in "Restart game, the players' build ..."). Earlier: in scenario 1 (the test saves) Cap Kingdom has no purple coins; warped to scenario 2
   (`ODYSSEY_WARP=CapWorldHomeStage::2@700`) and placed at two coin groups' map positions, A collected none (no coin in
   sight, counter 000, no packet). The positions may be relative to a parent, or the coins need more than the scenario.
   Next: place by a coin actor's live position, or a save in a kingdom where they are plainly reachable.
@@ -351,5 +351,11 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
 - *Live smoo.it* (owner-approved): Windows (RecompWin) and Linux (RecompLin) on `piplup.smoo.it:1028`, the server asked
   for and typed by name (sfdnsres), ~3 minutes: each receives the other's Player Connect; the Linux screen shows
   "RecompWin connected", its Mario with the tag and "2P Speedrun SR-1.0.0". No FATAL on either side.
-- *Not verified:* regional-coin sync (the checkpoint sync is), macOS code mods (off), real Windows hardware (Proton
-  only; the Winsock cancel on closesocket is documented behaviour, measured under Wine).
+- *Regional-coin sync, Linux -> Windows:* client A (Linux) flew to Cascade (`ODYSSEY_WARP=world:WaterfallWorldHomeStage@900`,
+  A pressed through the first flight) and was placed on purple coins from the stage map (scenario 1 has them there:
+  `CoinCollect` obj1106/1107/1109 at (608..820, 800, -1103..-1315), obj2041/2042); B (Windows, Proton) idled in Cap
+  Kingdom. A's mod log: "Sending packet: Regional Coin Collection" x2; B's: "Received packet ... Type: 13 ... Regional
+  Coin Collection" x2, and B's screen shows "CoinLin got ... Cascade Kingdom regional coins". (Cap Kingdom's scenario 1
+  has no purple coins: why the earlier try there found none.)
+- *Not verified:* macOS code mods (off); the full game on real Windows hardware (Proton only - the Windows-specific
+  runtime parts run natively on the CI's Windows runner: `make test-win-native`).

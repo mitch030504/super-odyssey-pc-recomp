@@ -17,7 +17,7 @@ release readiness.
 | Nextendo client (B1-B4) | **removed** (owner) 491d1be | claude | 2026-11-30 |
 | SR first boot without a save (mod's NULL read) | done 626bec2 (gen.py wrapper + smoo_fixes.c) | claude | 2026-11-30 |
 | Checkpoint sync between two SR clients | done 1c63196 (`tools/smoo/sync_test.sh`) | claude | 2026-11-30 |
-| Regional-coin sync | not verified (no coin collected at map positions) | — | — |
+| Regional-coin sync | done: Linux -> Windows in Cascade (packets + B's event log) | claude | 2026-12-01 |
 | Play-test: six-kingdom tour, SR connected | done be74558 (no crash) | claude | 2026-11-30 |
 | Release: player's gamebuild makes the mod's library (W-L) | done cf30f3f | W-L + claude | 2026-11-30 |
 | smoo.it by name (DNS byte order) | done e447376, live on piplup.smoo.it | claude | 2026-11-30 |
