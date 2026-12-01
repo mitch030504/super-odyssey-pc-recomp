@@ -88,3 +88,13 @@ changes, test libraries rebuild) · 0f74aa3 reboot shuts host sockets as unwindi
   Linux, zip under Proton: mod, connect, Restart game); release v1.1.0.1 published; updater check sees it current.
 - Mod release sr-1.0.0-recomp.1 on mitch030504/SMOO-Plus (zip: CI nso/npdm + repo romfs + LICENSE + README.txt).
 - Fork repo: description, Issues enabled; ci/smoo-plus deleted; local smoo-plus tracks fork/main.
+
+## Multiplayer optional + upstream PRs (owner, 10:00; 3 stacked PRs, one switch, "I open them")
+- W-AD 2e2630b: `online` = "Online multiplayer (SMOO-Plus)", off by default; off -> MOD_CODE_NEEDS_ONLINE (no 4th
+  module, no mod library, vanilla library; romfs still applies as upstream does), menu note + ko/pt-BR/zh-CN.
+- PR tree target (prbuild 9413375): smoo-plus + switch, f4c270f reverted, .ai/ & agent snippets & internal docs out,
+  docs/smoo-plus.md in, comments repointed; all tests pass.
+- W-AE PR 1 (3 commits: fs handles, quiesce, Wine zig) on 9d7409b; W-AF PR 2 (bsd/sfdnsres/unwind hook/online setting);
+  W-AG PR 3 (rest, minimal churn vs PR 1/2). CI green each; in-game: upstream 1.1.0 restart = signal 11, PR 1 fine;
+  PR 2 vanilla restarts fine; PR 3 off = vanilla library, on = mod + connect + restart.
+- Opened #222, #223, #224 on Simon3Sarkis/super-odyssey-pc-recomp (head branches pr/* on the fork).

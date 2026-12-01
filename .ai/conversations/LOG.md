@@ -82,3 +82,10 @@ description + Issues; ci/smoo-plus removed.
 **Files:** sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md; README.md; docs/release-notes-1.1.0.1.md
 **Next:** real-Windows play-test (owner); next main push / release needs the owner's OK.
 ---
+## 2026-12-01 11:30 CET - claude (Opus 5.5, profile 4) - multiplayer optional; upstream PRs #222 #223 #224
+Owner: make multiplayer optional and PR it upstream (3 stacked PRs, one switch, Claude opens them). 2e2630b single switch
+on the fork line (local). PRs built from upstream 1.1.0: #222 vanilla fixes, #223 online groundwork, #224 SMOO-Plus
+behind the switch; each CI-green (native Windows tests) and checked in the game.
+**Files:** sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md; ~/sopr-wk/pr{1,2,3}/
+**Next:** upstream review; owner's OK before pushing the switch to the fork's main / a 1.1.0.2 release.
+---

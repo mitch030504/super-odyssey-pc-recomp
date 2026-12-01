@@ -38,6 +38,7 @@ release readiness.
 | Release: macOS code mods | pending (off) | — | — |
 | Shipped zig under Wine/Proton (NtLockFile) (W-U) | done 575f56e (zig clang + zig cc's flags, byte-identical objects) | W-U + claude | 2026-12-01 |
 | Proper fork: own app SMOO 1.1.0.1, upstream 1.1.0 merged, fork main, releases | done f4c270f, v1.1.0.1, sr-1.0.0-recomp.1 | W-AC + claude | 2026-12-01 |
+| Multiplayer optional (one switch, off) + upstream PRs #222/#223/#224 | done 2e2630b; PRs open, awaiting review | workers + claude | 2026-12-01 |
 | Cross-play with Ryujinx / Switch on one server | pending (owner) | — | — |
 
 ## Blockers

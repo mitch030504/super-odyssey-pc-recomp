@@ -1,7 +1,19 @@
 # Agent Handoff
-Last updated: 2026-12-01 09:25 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
+Last updated: 2026-12-01 11:30 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
 
 ## Active Work
+- **Upstream PRs open (owner asked, 2026-12-01; opened from mitch030504 with gh):** #222 vanilla fixes
+  (`pr/vanilla-fixes`: fs handles, Restart-game quiesce, zig under Wine; 3 commits on upstream 1.1.0 9d7409b), #223 online
+  groundwork (`pr/online-services`: bsd, sfdnsres, rt_unwind_hook, `online` setting off, no menu), #224 SMOO-Plus behind
+  one switch "Online multiplayer (SMOO-Plus)" off by default (`pr/smoo-plus`; GAMELIB_ID 628baa16 -> 060a3007). Stacked:
+  #223 on #222, #224 on #223. Each: fork CI green incl. native Windows tests (runs 46615129998 / 46617607945 /
+  46621065483), in-game checked on Linux (#222: upstream 1.1.0 crashes on Restart game, the PR doesn't; #224: switch
+  off = vanilla library, on = mod + connect + restart). Build clones: ~/sopr-wk/prbuild (pr1, pr3-target 9413375),
+  waf-pr2, wag-pr3; bodies/messages in ~/sopr-wk/pr{1,2,3}/. Not in the PRs: fork identity, .ai/, internal docs
+  (docs/smoo-plus.md instead of SMOO-PLUS-PORT.md). Follow review comments there; updates: amend the PR branch, CI via
+  ci/pr* branches.
+- **The switch on the fork line:** 2e2630b (local `smoo-plus`, not pushed to fork main): same single switch, off by
+  default. Pushing it / a 1.1.0.2 release needs the owner's OK (fork users would have to turn it on).
 - **The fork is its own app now (owner, 2026-12-01): "Super Odyssey PC Recomp SMOO" 1.1.0.1** - upstream 1.1.0 merged
   (480d6ac, no conflicts) + the SMOO-Plus line; own name, data folder (Linux `~/.local/share/super-odyssey-pc-recomp-smoo`,
   macOS `io.github.mitch030504.superodysseyrecompsmoo`, Windows its own folder), updates from
@@ -31,6 +43,7 @@ Last updated: 2026-12-01 09:25 CET by claude (Claude Opus 5.5, Claude Code, aisw
     it is NOT git-ignored: never `git add -A` in the checkout while it is there (or delete it).
 
 ## Recent Completions
+- [2026-12-01 claude/opencode W-AD..W-AG] upstream PRs #222 #223 #224 opened; single switch 2e2630b on the fork line #deploy
 - [2026-12-01 claude/opencode W-AC] f4c270f fork identity (SMOO 1.1.0.1), upstream 1.1.0 merged; releases v1.1.0.1 + sr-1.0.0-recomp.1 #deploy
 - [2026-12-01 claude/opencode W-AB] b8c94d0 make test-win-native runs on real Windows in CI (aliases, bsd reboot, fs delete, Wine detection); regional-coin sync verified #test
 - [2026-12-01 claude] Windows + Linux cross-play across a restart; live smoo.it with Windows + Linux clients; docs #test
