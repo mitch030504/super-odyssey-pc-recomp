@@ -69,3 +69,9 @@ detection off). CI 46597936125 green.
 **Files:** sessions/2026-12-01/032200-claude-smoo-win-linux-bugfree.md; docs SMOO-PLUS-PORT.md
 **Next:** whole game on real Windows hardware (owner's machine), owner's merge/release decision.
 ---
+## 2026-12-01 08:45 CET - claude (Opus 5.5, profile 4) - real-Windows full-game run: no machine available
+Looked for a real Windows machine to run the whole game with a GPU: the Unraid server has no VMs, this PC has no
+virtualization tooling and one GPU (the Linux host's), the CI runner has no GPU and must not get the game files.
+Needs the owner's Windows PC: the CI zip of ff1d915/e60ec47 (fork run 46597936125) + the fork mod; checklist in
+docs/SMOO-PLUS-PORT.md "Restart game, the players' build on both systems".
+---
