@@ -40,8 +40,12 @@ static RomFile *rom_files;
 static int rom_nfiles;
 static uint64_t rom_data_off;
 
+// (objects and their host handles, below: closes the IFile / IDirectory handles a reboot would otherwise leak)
+static void hostobjs_close_all(void);
+
 // Reboot: the index / overlay is built again when the game opens the RomFS again.
 RT_ON_RESET(fs_reset) {
+    hostobjs_close_all();  // (their Services are leaked by kernel_reset, so no on_close runs for them)
     for (int i = 0; i < ov_n; i++) {
         if (ov[i].fd >= 0) close(ov[i].fd);
         free(ov[i].path);
@@ -477,12 +481,41 @@ const char *romfs_file_at(uint64_t off) {
 // reference goes: runtime/ipc.c service_release calls on_close then. A close can come while a request on the object
 // runs (a domain object's id closed from another session), so the state is not freed under that request: the request
 // takes it (busy++), the close marks it (closed), and the last one out frees it - bsd.c's busy/closed rule for sockets.
-typedef struct {
+typedef struct HostObj {
     int busy;     // requests using it now
     bool closed;  // the guest closed it: the last request frees it (or the close does, when none runs)
+    struct HostObj *next;                 // every live object with a host handle (fs_reset closes them)
+    void (*close_host)(struct HostObj *);  // closes the handle, leaving it -1 / NULL
 } HostObj;
 
 static pthread_mutex_t hostobj_lock = PTHREAD_MUTEX_INITIALIZER;
+static HostObj *hostobjs;  // (guarded by hostobj_lock)
+
+// A new IFile / IDirectory: tracked so an in-place reboot closes its host handle even though kernel_reset leaks the
+// Service that owns it (no on_close then).
+static void hostobj_track(HostObj *o, void (*close_host)(HostObj *)) {
+    o->close_host = close_host;
+    pthread_mutex_lock(&hostobj_lock);
+    o->next = hostobjs;
+    hostobjs = o;
+    pthread_mutex_unlock(&hostobj_lock);
+}
+
+static void hostobj_untrack(HostObj *o) {
+    pthread_mutex_lock(&hostobj_lock);
+    for (HostObj **p = &hostobjs; *p; p = &(*p)->next)
+        if (*p == o) {
+            *p = o->next;
+            break;
+        }
+    pthread_mutex_unlock(&hostobj_lock);
+}
+
+// Free a state no request uses any more (its host handle already closed, or closed here).
+static void hostobj_free(HostObj *o, void (*free_state)(HostObj *)) {
+    hostobj_untrack(o);
+    free_state(o);
+}
 
 // A request takes its state for its length; NULL: the guest has closed the object.
 static HostObj *hostobj_take(Service *s) {
@@ -499,7 +532,7 @@ static void hostobj_put(HostObj *o, void (*free_state)(HostObj *)) {
     pthread_mutex_lock(&hostobj_lock);
     bool free_now = --o->busy <= 0 && o->closed;
     pthread_mutex_unlock(&hostobj_lock);
-    if (free_now) free_state(o);
+    if (free_now) hostobj_free(o, free_state);
 }
 
 // on_close: no new request can take it; a request still inside frees it when it returns.
@@ -513,7 +546,21 @@ static void hostobj_close(Service *s, void (*free_state)(HostObj *)) {
         free_now = o->busy == 0;
     }
     pthread_mutex_unlock(&hostobj_lock);
-    if (free_now) free_state(o);
+    if (free_now) hostobj_free(o, free_state);
+}
+
+// Reboot (RT_ON_RESET, after every guest thread stopped): close the host handles the objects still hold. The state
+// itself stays allocated - a leaked Service still points at it - marked closed, so a later on_close frees it without
+// closing the handle a second time (that fd number may be a new file's by then).
+static void hostobjs_close_all(void) {
+    pthread_mutex_lock(&hostobj_lock);
+    for (HostObj *o = hostobjs; o; o = o->next) {
+        if (o->closed) continue;
+        o->closed = true;
+        if (o->busy == 0 && o->close_host) o->close_host(o);  // (busy: that request's put closes it)
+    }
+    hostobjs = NULL;
+    pthread_mutex_unlock(&hostobj_lock);
 }
 
 // ------------------------------------------------------------------ IStorage (raw RomFS image)
@@ -585,16 +632,26 @@ typedef struct { HostObj o; DIR *d; char path[1024]; int mode; } HostDir;
 
 static void hostfs_free(HostObj *o) { free(o); }  // (a path, no host handle)
 
-static void hostfile_free(HostObj *o) {
+static void hostfile_close_host(HostObj *o) {
     HostFile *f = (HostFile *)o;
     if (f->fd >= 0) close(f->fd);
-    free(f);
+    f->fd = -1;
+}
+
+static void hostdir_close_host(HostObj *o) {
+    HostDir *d = (HostDir *)o;
+    if (d->d) closedir(d->d);
+    d->d = NULL;
+}
+
+static void hostfile_free(HostObj *o) {
+    hostfile_close_host(o);
+    free(o);
 }
 
 static void hostdir_free(HostObj *o) {
-    HostDir *d = (HostDir *)o;
-    if (d->d) closedir(d->d);
-    free(d);
+    hostdir_close_host(o);
+    free(o);
 }
 
 static void hostfs_close(Service *s) { hostobj_close(s, hostfs_free); }
@@ -604,11 +661,13 @@ static void hostfile_close(Service *s) { hostobj_close(s, hostfile_free); }
 static void hostdir_close(Service *s) { hostobj_close(s, hostdir_free); }
 
 // tests/fs_hostfs_test.c drives these handlers directly (as tests/ssl_trace_test.c does) and needs the host fd the
-// guest never sees.
+// guest never sees, and the reboot hook (RT_ON_RESET's fs_reset is static).
 int test_fs_file_fd(Service *s) {
     HostFile *f = s->state;
     return f ? f->fd : -1;
 }
+
+void test_fs_reset(void) { fs_reset(); }
 
 static const char *in_path(IpcReq *req, int i) {
     if (i < req->nx) return (const char *)(uintptr_t)req->x[i].addr;
@@ -784,6 +843,7 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
         HostFile *f = calloc(1, sizeof *f);
         f->fd = fd;
         strlcpy(f->path, p, sizeof f->path);
+        hostobj_track(&f->o, hostfile_close_host);
         Service *svc = service_new("IFile", file, f);
         svc->on_close = hostfile_close;
         ipc_return_object(resp, svc);
@@ -796,6 +856,7 @@ static void filesystem(Service *s, IpcReq *req, IpcResp *resp) {
         hd->d = d;
         hd->mode = (int)IN(uint32_t, 0);
         snprintf(hd->path, sizeof hd->path, "%s", p);
+        hostobj_track(&hd->o, hostdir_close_host);
         Service *svc = service_new("IDirectory", directory, hd);
         svc->on_close = hostdir_close;
         ipc_return_object(resp, svc);

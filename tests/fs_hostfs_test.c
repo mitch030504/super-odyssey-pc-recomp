@@ -24,8 +24,10 @@
 #include "../runtime/ipc.h"
 #include "../runtime/mods.h"
 
-// services/fs.c's test accessor: the host fd behind an IFile (the guest never sees it).
+// services/fs.c's test accessors: the host fd behind an IFile (the guest never sees it) and the reboot hook
+// (RT_ON_RESET's fs_reset is static).
 int test_fs_file_fd(Service *s);
+void test_fs_reset(void);
 
 // ---- the rest of the runtime fs.c reaches, none of it on this test's paths
 Game g_game;
@@ -288,6 +290,77 @@ int main(void) {
     check(c.resp.result == 0, "DeleteDirectory after the close: result %#x", c.resp.result);
     snprintf(host, sizeof host, "%s/sdcard/dir", root);
     check(access(host, F_OK) != 0, "%s is gone from the host", host);
+
+    // ---- an in-place reboot (runtime/main.c teardown, "Restart game"): fs_reset closes every live host handle even
+    // though kernel_reset leaks the Services that own them, so the next boot can delete the files and nothing leaks.
+    call_init(&c, 0);  // CreateFile(reboot.bin)
+    in32(&c, 0), in64(&c, 0);
+    buf(&c, (void *)"reboot.bin", sizeof "reboot.bin", false);
+    call_run(&c, fs);
+    check(c.resp.result == 0, "CreateFile(reboot.bin): result %#x", c.resp.result);
+
+    call_init(&c, 8);  // OpenFile(mode)
+    in32(&c, 2);
+    buf(&c, (void *)"reboot.bin", sizeof "reboot.bin", false);
+    call_run(&c, fs);
+    check(c.resp.result == 0 && c.resp.nobjects == 1, "OpenFile(reboot.bin): result %#x, %d object(s)", c.resp.result,
+          c.resp.nobjects);
+    if (c.resp.nobjects != 1) return 2;
+    Service *rfile = c.resp.objects[0];
+    int rfd = test_fs_file_fd(rfile);
+    check(rfd >= 0 && fcntl(rfd, F_GETFD) != -1, "the reboot's IFile has an open host fd %d", rfd);
+
+    call_init(&c, 2);  // CreateDirectory
+    buf(&c, (void *)"rebootdir", sizeof "rebootdir", false);
+    call_run(&c, fs);
+    check(c.resp.result == 0, "CreateDirectory(rebootdir): result %#x", c.resp.result);
+
+    call_init(&c, 9);  // OpenDirectory(mode)
+    in32(&c, 3);
+    buf(&c, (void *)"rebootdir", sizeof "rebootdir", false);
+    call_run(&c, fs);
+    check(c.resp.result == 0 && c.resp.nobjects == 1, "OpenDirectory(rebootdir): result %#x, %d object(s)",
+          c.resp.result, c.resp.nobjects);
+    if (c.resp.nobjects != 1) return 2;
+    Service *rdir = c.resp.objects[0];
+
+    int fds2 = fd_count();
+    test_fs_reset();  // (RT_ON_RESET's fs_reset, as runtime/main.c teardown runs it)
+    check(test_fs_file_fd(rfile) == -1, "the reboot closed the IFile's host fd");
+    int rclosed = fcntl(rfd, F_GETFD), rclosed_errno = errno;
+    check(rclosed == -1 && rclosed_errno == EBADF, "the host fd %d is closed (fcntl(F_GETFD): %s)", rfd,
+          rclosed == -1 ? strerror(rclosed_errno) : "still open");
+    if (fds2 >= 0) check(fd_count() == fds2 - 2, "the reboot closed both host handles: %d -> %d", fds2, fd_count());
+
+    call_init(&c, 1);  // DeleteFile
+    buf(&c, (void *)"reboot.bin", sizeof "reboot.bin", false);
+    call_run(&c, fs);
+    check(c.resp.result == 0, "DeleteFile after the reboot: result %#x (Windows: EACCES while a handle is open)",
+          c.resp.result);
+    snprintf(host, sizeof host, "%s/sdcard/reboot.bin", root);
+    check(access(host, F_OK) != 0, "%s is gone from the host", host);
+
+    call_init(&c, 3);  // DeleteDirectory
+    buf(&c, (void *)"rebootdir", sizeof "rebootdir", false);
+    call_run(&c, fs);
+    check(c.resp.result == 0, "DeleteDirectory after the reboot: result %#x", c.resp.result);
+    snprintf(host, sizeof host, "%s/sdcard/rebootdir", root);
+    check(access(host, F_OK) != 0, "%s is gone from the host", host);
+
+    // A late on_close (the Services are leaked, not closed) must not close a handle that took the old number.
+    snprintf(host, sizeof host, "%s/sdcard/reused.bin", root);
+    int reused = open(host, O_CREAT | O_RDWR, 0644);
+    check(reused == rfd, "a new host fd took the rebooted IFile's number %d", rfd);
+    rfile->on_close(rfile);
+    check(rfile->state == NULL, "the late IFile close drops its state");
+    check(reused >= 0 && fcntl(reused, F_GETFD) != -1, "the late IFile close left the new fd %d open", reused);
+    int reused2 = open(host, O_CREAT | O_RDWR, 0644);
+    rdir->on_close(rdir);
+    check(rdir->state == NULL, "the late IDirectory close drops its state");
+    check(reused2 >= 0 && fcntl(reused2, F_GETFD) != -1, "the late IDirectory close left the new fd %d open", reused2);
+    if (reused >= 0) close(reused);
+    if (reused2 >= 0) close(reused2);
+    unlink(host);
 
     // ---- the file system object itself: freed, no host handle (it only holds the root path)
     fs->on_close(fs);
