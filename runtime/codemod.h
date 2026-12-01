@@ -11,6 +11,20 @@
 #include "gamelib.h"  // GAMELIB_NAME (the modded library's file name)
 #include "rt.h"       // MAIN_BASE, SUBSDK0_BASE, SDK_BASE
 
+// The one SMOO-Plus release the app installs itself (Settings > Online: runtime/smoo_install.c), from the mod's own
+// GitHub release - the recomp fork's SR-1.0.0 build, the only known one whose code runs on Windows, Linux and macOS
+// (alias64k, below: the KNOWN table's "SMOO-Plus SR-1.0.0 (recomp fork)"). One place says which release the app
+// installs: the zip's size and SHA-256, and the SHA-256 of the subsdk4 it must hold (its folder's exefs/subsdk4), are
+// checked before any of it is extracted or used.
+#define CODEMOD_SMOO_RELEASE "sr-1.0.0-recomp.1"
+#define CODEMOD_SMOO_NAME "SMOO-Plus SR-1.0.0 (recomp fork)"  // (the KNOWN table's name, for the settings' status row)
+#define CODEMOD_SMOO_ZIP_URL                                                                                              \
+    "https://github.com/mitch030504/SMOO-Plus/releases/download/" CODEMOD_SMOO_RELEASE "/SMOO-Plus-SR-1.0.0-recomp.zip"
+#define CODEMOD_SMOO_ZIP_SIZE 2518514ull
+#define CODEMOD_SMOO_ZIP_SHA256 "65012748f41becf4fabb6160f8eb9581e7667df3625706adc9d355a940f1c1b5"
+#define CODEMOD_SMOO_SUBSDK4_SHA256 "fe0c76d5cf54263e29f0d961a0afdd39735469fd60b25e15b83c0d452d49b59f"
+#define CODEMOD_SMOO_FOLDER "SMOO-Plus-SR-recomp"  // the zip's one folder: what the installed copy's folder is named
+
 // The game version a mod needs: main's build id, first 8 bytes. (1.0.0's)
 #define CODEMOD_GAME_100_MAIN_BUILDID 0x3ca12dfaaf9c82daull
 typedef struct {
@@ -35,8 +49,9 @@ bool codemod_runs_on(const CodeMod *cm, int os);
 
 // Could a known, switched-on code mod load this start - asked before the guest window is reserved (Windows: the window
 // has to be placeholders for the mod's RW aliases, and the reservation happens before codemod_scan). Reads files only:
-// a known subsdk4 for these game files in a folder the data root can be, with Online multiplayer (SMOO-Plus) on. False:
-// the plain window, as without a mod.
+// a known subsdk4 for these game files in one of the places the data root can be (a mod in mods/, or the app's own
+// downloaded copy in online/SMOO-Plus-SR-recomp/, runtime/smoo_install.c), with Online multiplayer (SMOO-Plus) on.
+// False: the plain window, as without a mod.
 bool codemod_peek(void);
 
 // ---- where subsdk4 is in memory
@@ -72,6 +87,7 @@ uint64_t codemod_modules_end(const char *exefs, const char *const *names, const 
 // ---- the loader's findings at this start (loader_load from runtime/mods.c)
 typedef struct {
     const CodeMod *mod;  // NULL: no code mod
+    bool downloaded;     // its code is the app's own copy (Settings > Online's download), not a mod in mods/
     char path[1024];
     uint64_t base;
     char why[256];        // mod set, base 0: why it can't be loaded

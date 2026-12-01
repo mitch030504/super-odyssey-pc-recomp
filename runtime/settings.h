@@ -203,10 +203,10 @@ typedef struct {
     bool discord_presence; // the kingdom and time played on the player's Discord profile (runtime/discord.c)
     bool online;         // "Online multiplayer (SMOO-Plus)": the console has a network - nn::nifm says so, so the game's
                          // online features may run (hle/nifm.c; its sockets and lookups go through services/bsd.c,
-                         // services/sfdnsres.c) - and a known code mod (SMOO-Plus) in mods/ runs (runtime/mods.h
+                         // services/sfdnsres.c) - and a known code mod (SMOO-Plus) runs: the app's own downloaded copy
+                         // (runtime/smoo_install.c, Settings > Online) or the player's in mods/ (runtime/mods.h
                          // MOD_CODE_NEEDS_ONLINE). Off by default: vanilla, as on a Switch with no connection and no
-                         // code mod, whatever is in mods/. ODYSSEY_ONLINE=0/1 overrides it (the menu's Mods tab:
-                         // Online).
+                         // code mod, whatever is in mods/. ODYSSEY_ONLINE=0/1 overrides it (the menu's Online page).
     bool config_at_start;  // the configuration page before the game at every start (runtime/ui/setup.mm config_run)
     bool check_updates;  // look for a newer release at start (runtime/updater.c)
     char gpu[128];       // the graphics card by its Vulkan name, "" = automatic (nvn/vulkan/device.c; read at start;

@@ -29,7 +29,8 @@ static const CodeMod KNOWN[] = {
       0x71, 0x19, 0x96, 0x01, 0x28, 0xb2, 0x53, 0x8b, 0x80, 0x0b, 0x4b, 0x6e, 0x84, 0x89, 0x38, 0x17},
      "data/mods/smoo-plus/SR-1.0.0.json", CODEMOD_GAME_100_MAIN_BUILDID, "1.0.0", false},
     // SR-1.0.0 built from our recomp fork (branch sr-1.0.0-recomp at 380f69d: the same release plus the first-boot fix;
-    // its subsdk4 is that build's own, so it is a known mod of its own)
+    // its subsdk4 is that build's own, so it is a known mod of its own). This is the release Settings > Online installs
+    // by itself (CODEMOD_SMOO_* above, runtime/smoo_install.c): the only known build whose code runs on all three.
     {"SMOO-Plus SR-1.0.0 (recomp fork)",
      {0xfe, 0x0c, 0x76, 0xd5, 0xcf, 0x54, 0x26, 0x3e, 0x29, 0xf0, 0xd9, 0x61, 0xa0, 0xaf, 0xdd, 0x39,
       0x73, 0x54, 0x69, 0xfd, 0x60, 0xb2, 0x5e, 0x15, 0xb8, 0x3c, 0x0d, 0x45, 0x2d, 0x49, 0xb5, 0x9f},
@@ -217,13 +218,17 @@ bool codemod_peek(void) {
     char roots[8][1024];
     int n = data_roots(roots, 8);
     for (int i = 0; i < n; i++) {
-        char mods[1100];
-        snprintf(mods, sizeof mods, "%s/mods", roots[i]);
-        if (!path_is_dir(mods)) continue;
         if (!online_on(roots[i])) continue;  // (Online multiplayer (SMOO-Plus) off: no code mod runs, no aliases)
         uint64_t game_id;
         if (!main_build_id(roots[i], &game_id)) continue;
-        if (mods_have_subsdk4(mods, "", 0, roots[i], game_id, NULL)) return true;
+        char mods[1100];
+        snprintf(mods, sizeof mods, "%s/mods", roots[i]);
+        if (path_is_dir(mods) && mods_have_subsdk4(mods, "", 0, roots[i], game_id, NULL)) return true;
+        // The app's own copy (Settings > Online's download, runtime/mods.c): a known subsdk4 in its fixed folder. Its
+        // window is the same as a mods/ copy's, and when one of them runs this is which one: the scan decides, later.
+        char dl[1200];
+        snprintf(dl, sizeof dl, "%s/online/" CODEMOD_SMOO_FOLDER "/exefs/subsdk4", roots[i]);
+        if (path_is_file(dl) && subsdk4_is_known(dl, game_id)) return true;
     }
     return false;
 }

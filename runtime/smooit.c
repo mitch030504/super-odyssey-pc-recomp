@@ -366,7 +366,8 @@ static bool refresh_limited(bool force, char *why, size_t cap) {
     if (why && cap) why[0] = 0;
     if (!settings_online()) {
         if (why && cap)
-            snprintf(why, cap, "Online multiplayer (SMOO-Plus) is off: turn it on in Mods > Online and restart the game.");
+            snprintf(why, cap, "Online multiplayer (SMOO-Plus) is off: turn it on in Settings > Online and restart the "
+                               "game.");
         return false;
     }
     time_t now = time(NULL);
@@ -399,13 +400,13 @@ static void *refresh_thread(void *arg) {
     return NULL;
 }
 
-// The menu calls this every frame while the Mods tab shows Server; the rate limit makes the repeated calls free. The
+// The menu calls this every frame while the Online tab shows Server; the rate limit makes the repeated calls free. The
 // thread is detached and the caller returns at once, so the game thread never waits for the network.
 bool smooit_refresh_start(bool force) {
     if (!settings_online()) {
         pthread_mutex_lock(&g_lock);
         snprintf(g_status, sizeof g_status,
-                 "Online multiplayer (SMOO-Plus) is off: turn it on in Mods > Online and restart the game.");
+                 "Online multiplayer (SMOO-Plus) is off: turn it on in Settings > Online and restart the game.");
         pthread_mutex_unlock(&g_lock);
         return false;
     }

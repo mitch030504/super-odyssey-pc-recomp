@@ -648,6 +648,34 @@ test-codemod:
 	@echo "test-codemod: Linux only (macOS' and Windows' platforms aren't part of the test's stand-ins)"; exit 2
 endif
 
+# Settings > Online's SMOO-Plus (runtime/smoo_install.c): tests/smoo_install_test.c installs the release from a local
+# zip (no network), checks the pinned SHA-256s, a damaged or cut-short zip and an unpacked copy that isn't the release's
+# (refused, nothing half-installed, the installed copy untouched), and what the mods scan makes of the copy with the
+# switch on, with it off, and with a copy in mods/ winning over it. SMOO_ZIP=<the release's zip> (read-only): the mod's
+# GitHub release's SMOO-Plus-SR-1.0.0-recomp.zip. The real runtime files run; the app's parts they ask for are in the
+# test, and the unpacking runs bsdtar.
+SMOO_ZIP ?=
+SMOO_INSTALL_TEST := $(B)/test_smoo_install$(if $(filter windows,$(PLATFORM)),.exe)
+$(SMOO_INSTALL_TEST): tests/smoo_install_test.c runtime/smoo_install.c runtime/smoo_install.h runtime/mods.c runtime/mods.h \
+		runtime/codemod.c runtime/codemod_modules.c runtime/code_patches.c runtime/nxcrypto.c runtime/codemod.h \
+		runtime/paths.h runtime/platform.h runtime/settings.h runtime/rt.h runtime/gamelib.h runtime/code_patches.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-DHLE_FUNCS_HASH=0x$(if $(strip $(HLE_FUNCS_HASH)),$(HLE_FUNCS_HASH),$(error HLE_FUNCS_HASH: $(HLE_FUNCS_PY) tools/hle_funcs.py --hash runtime printed nothing))ull \
+		-o $@ tests/smoo_install_test.c runtime/smoo_install.c runtime/mods.c runtime/codemod.c runtime/codemod_modules.c \
+		runtime/code_patches.c runtime/nxcrypto.c -lpthread
+
+ifeq ($(PLATFORM),linux)
+.PHONY: test-smoo-install
+test-smoo-install: $(SMOO_INSTALL_TEST)
+	@test -n "$(SMOO_ZIP)" || test -n "$$SMOO_TEST_ZIP" || { echo "test-smoo-install: SMOO_ZIP=<the SMOO-Plus release's zip>"; exit 2; }
+	SMOO_TEST_ZIP="$${SMOO_TEST_ZIP:-$(SMOO_ZIP)}" $(SMOO_INSTALL_TEST)
+else
+.PHONY: test-smoo-install
+test-smoo-install:
+	@echo "test-smoo-install: Linux only (the test's process shim and fork)"; exit 2
+endif
+
 $(B)/rt/platform/windows_rc.o: runtime/platform/windows.rc runtime/platform/app.manifest docs/icon/icon.ico
 	@mkdir -p $(dir $@)
 	$(WINDRES) -I docs/icon -O coff $< -o $@

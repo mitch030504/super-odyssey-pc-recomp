@@ -717,7 +717,8 @@ static void compile_args(const Tools *t, const Unit *u, Args *out) {
 // ------------------------------------------------------------------ a code mod's build (runtime/codemod.h)
 // The code mod that is on for this data root, read again here (runtime/codemod.h codemod_state): the setup page or the
 // launcher's --prepare may have scanned before this build started, and the mod's library's name and id come from its
-// state. False: no code mod - the vanilla build, as before.
+// state. The app's own downloaded copy is one of these too (runtime/mods.c's scan adds it while Online multiplayer is
+// on), so the plan builds its library exactly as for a mod in mods/. False: no code mod - the vanilla build, as before.
 static bool codemod_build_plan(CodeModState *cm, char *why, size_t why_size) {
     codemod_scan();
     *cm = *codemod_state();

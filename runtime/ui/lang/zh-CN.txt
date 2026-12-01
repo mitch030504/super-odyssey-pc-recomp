@@ -177,7 +177,6 @@ Skip the start-up controller screen ||| 跳过启动时的控制器画面
 Leaves out the wait on the Joy-Con instructions screen before the title screen. Applies at the next start. The game's own tips while playing ("You can also shake the controller", the Joy-Con videos) stay, as on the Switch. ||| 跳过标题画面之前 Joy-Con 说明画面的等待。下次启动时生效。游玩过程中游戏自身的提示（“也可以摇晃控制器”、Joy-Con 视频）会保留，与 Switch 相同。
 Menu ||| 菜单
 No mods found ||| 未找到 Mod
-Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. If two mods change the same file, the one higher in the list wins.\n\nCode mods: IPS and pchtxt patches in a mod's exefs folder work (mods/<Mod name>/exefs/...) - switching one on or off rebuilds the patched parts of the game code at the next start. Of the mods that add their own program (subsdk), the known SMOO-Plus builds for game 1.0.0 run with Online multiplayer (SMOO-Plus) on: on Linux every known release; on Windows and macOS only the recomp fork's SR-1.0.0 build (github.com/mitch030504/SMOO-Plus/releases). Other subsdk mods can't be used, and while one of these runs, IPS / pchtxt patches are left out. ||| 将每个 Mod 放在此处的独立文件夹中，其内包含 romfs 文件夹——与 Switch 模拟器的 Mod 格式相同：mods/<Mod 名称>/romfs/...\n\n为游戏 1.0.0 版本制作的 Mod 兼容性最好。如果两个 Mod 修改了同一个文件，列表中靠上的优先。\n\n代码 Mod：Mod 的 exefs 文件夹中的 IPS 和 pchtxt 补丁可用（mods/<Mod 名称>/exefs/...）——开启或关闭它，下次启动游戏时会重新构建游戏代码中被补丁修改的部分。在添加自身程序（subsdk）的 Mod 中，适用于游戏 1.0.0 的已知 SMOO-Plus 构建在开启“在线多人游戏 (SMOO-Plus)”时运行：Linux 上为所有已知发行版；Windows 和 macOS 上仅为 recomp 分支的 SR-1.0.0 构建（github.com/mitch030504/SMOO-Plus/releases）。其他 subsdk Mod 无法使用，并且其中一个运行时，IPS / pchtxt 补丁会被排除。
 Its patches are left out while %s runs (Online multiplayer). ||| 它的补丁在 %s 运行期间会被排除（在线多人游戏）。
 Folder ||| 文件夹
 Open mods folder ||| 打开 Mod 文件夹
@@ -539,9 +538,7 @@ Switch 2 controllers (Bluetooth) ||| Switch 2 控制器（蓝牙）
 The Switch 2 Pro Controller and Joy-Con 2 over Bluetooth, with their gyro and the game's HD rumble - no other program needed. Applies at the next start. Then hold the small Sync button on the controller until its lights sweep; after that any button reconnects it. Don't pair it in Windows' Bluetooth settings: the game connects it. ||| 通过蓝牙连接 Switch 2 Pro 手柄和 Joy-Con 2，支持其陀螺仪和游戏的高清震动——无需其他程序。下次启动时生效。之后按住手柄上的小型 Sync 键直到指示灯扫动；此后按任意键即可重新连接。请勿在 Windows 蓝牙设置中配对：由游戏自行连接。
 Off (the default). On to play with a Switch 2 Pro Controller or Joy-Con 2. ||| 关（默认）。要使用 Switch 2 Pro 手柄或 Joy-Con 2 游玩时开启。
 Online multiplayer (SMOO-Plus) ||| 在线多人游戏 (SMOO-Plus)
-Gives the game a network connection and runs a SMOO-Plus mod's code from mods/, for online co-op. ||| 让游戏可以联网，并运行 mods/ 中 SMOO-Plus Mod 的代码，用于在线合作。
 Off (the default) unless you play SMOO-Plus online. ||| 关闭（默认），除非你在线玩 SMOO-Plus。
-One switch for the network and for SMOO-Plus: on, the game can reach the internet, as a Switch with a connection, and a SMOO-Plus mod in mods/ is loaded - its own game code is built at the next start (a few minutes, once) - so players can meet on a server. Off (the default): as a Switch with no connection, and the code of any code mod in mods/ is ignored (its files still apply). Applies the next time the game starts. ||| 网络和 SMOO-Plus 共用一个开关：开启后，游戏可以联网，就像连上网络的 Switch；mods/ 中的 SMOO-Plus Mod 也会被加载——它的游戏代码会在下次启动时编译（几分钟，只需一次）——玩家就能在服务器上一起游玩。关闭（默认）：如同没有联网的 Switch，mods/ 中代码 Mod 的代码会被忽略（其文件仍然生效）。下次启动游戏时生效。
 \n\nODYSSEY_ONLINE is set in this session's environment: this run goes by it, whatever this says. ||| \n\n本次会话的环境变量中设置了 ODYSSEY_ONLINE：本次运行以它为准，与此处设置无关。
 \n\nRestart the game to apply. ||| \n\n重新启动游戏后生效。
 Your name for other players on an online mod's server, as your Switch account's nickname. Up to 32 characters; empty: Link. Applies the next time the game starts. ||| 你在在线 Mod 服务器上给其他玩家看的名字，如同你的 Switch 账号昵称。最多 32 个字符；留空：Link。下次启动游戏时生效。
@@ -557,3 +554,23 @@ Online ||| 在线
 Online - restart the game to apply ||| 在线 - 重新启动游戏后生效
 Downloads the current list from smoo.it in the background, so the game doesn't pause. If it can't be reached, the last saved list stays in use. ||| 在后台从 smoo.it 下载当前列表，游戏不会暂停。如果无法访问，则会继续使用上次保存的列表。
 Mods - restart the game to apply ||| Mod - 重新启动游戏后生效
+Put each mod in its own folder in here, with its romfs folder inside - as mods for the Switch emulators come: mods/<Mod name>/romfs/...\n\nMods made for version 1.0.0 of the game work best. If two mods change the same file, the one higher in the list wins.\n\nCode mods: IPS and pchtxt patches in a mod's exefs folder work (mods/<Mod name>/exefs/...) - switching one on or off rebuilds the patched parts of the game code at the next start. Of the mods that add their own program (subsdk), the known SMOO-Plus builds for game 1.0.0 run with Online multiplayer (SMOO-Plus) on: on Linux every known release; on Windows and macOS only the recomp fork's SR-1.0.0 build. Online play is in Settings > Online, which downloads that build for you - a SMOO-Plus release put in this folder still works, and wins over the downloaded one. Other subsdk mods can't be used, and while one of these runs, IPS / pchtxt patches are left out. ||| 将每个 Mod 放在此处的独立文件夹中，其内包含 romfs 文件夹——与 Switch 模拟器的 Mod 格式相同：mods/<Mod 名称>/romfs/...\n\n为游戏 1.0.0 版本制作的 Mod 兼容性最好。如果两个 Mod 修改了同一个文件，列表中靠上的优先。\n\n代码 Mod：Mod 的 exefs 文件夹中的 IPS 和 pchtxt 补丁可用（mods/<Mod 名称>/exefs/...）——开启或关闭它，下次启动游戏时会重新构建游戏代码中被补丁修改的部分。在添加自身程序（subsdk）的 Mod 中，适用于游戏 1.0.0 的已知 SMOO-Plus 构建在开启“在线多人游戏 (SMOO-Plus)”时运行：Linux 上为所有已知发行版；Windows 和 macOS 上仅为 recomp 分支的 SR-1.0.0 构建。在线游玩位于 设置 > 在线，那里会为你下载该构建——放进此文件夹的 SMOO-Plus 版本仍然有效，并优先于下载的版本。其他 subsdk Mod 无法使用，并且其中一个运行时，IPS / pchtxt 补丁会被排除。
+One switch for the network and for SMOO-Plus: on, the game can reach the internet, as a Switch with a connection, and SMOO-Plus runs - the copy this app downloads for you, or a release you put in mods/. Its game code is built at the next start (a few minutes, once), so players can meet on a server. Off (the default): as a Switch with no connection, and no SMOO-Plus at all. Applies the next time the game starts. ||| 网络和 SMOO-Plus 共用一个开关：开启后，游戏可以联网，就像连上网络的 Switch，SMOO-Plus 也会运行——使用本应用为你下载的副本，或你放进 mods/ 的版本。它的游戏代码会在下次启动时编译（几分钟，只需一次），玩家就能在服务器上一起游玩。关闭（默认）：如同没有联网的 Switch，也完全不会运行 SMOO-Plus。下次启动游戏时生效。
+Unpacking... ||| 正在解压……
+Not downloaded ||| 未下载
+Installed ||| 已安装
+SMOO-Plus is by its authors, under the MIT licence. This copy comes from their GitHub release (github.com/mitch030504/SMOO-Plus/releases); the zip and the code in it are checked against the release's SHA-256 before anything is used. ||| SMOO-Plus 由其作者以 MIT 许可证发布。此副本来自他们的 GitHub 发布（github.com/mitch030504/SMOO-Plus/releases）；在使用之前，zip 及其中的代码都会与发布的 SHA-256 进行校验。
+Downloading SMOO-Plus (about 2.5 MB) from its authors' GitHub release, in the background, so the game doesn't pause. Nothing is installed until the whole download is checked.\n\n%s ||| 正在后台从作者的 GitHub 发布下载 SMOO-Plus（约 2.5 MB），游戏不会暂停。在整份下载校验完成之前，不会安装任何内容。\n\n%s
+Online multiplayer (SMOO-Plus) is off, so the game doesn't use it. ||| 在线多人游戏 (SMOO-Plus) 已关闭，因此游戏不会使用它。
+Your copy in mods/ runs instead (%s). ||| mods/ 中的副本会代替它运行（%s）。
+The downloaded copy runs with the game's own code at this start. ||| 本次启动时，下载的副本与游戏代码一起运行。
+The game uses the downloaded copy the next time it starts. ||| 下次启动游戏时会使用下载的副本。
+Not downloaded yet. With Online multiplayer (SMOO-Plus) on, the game downloads it (about 2.5 MB); you can also put a release in mods/ yourself.\n\n%s ||| 尚未下载。开启“在线多人游戏 (SMOO-Plus)”后，游戏会下载它（约 2.5 MB）；你也可以自己把发布版本放进 mods/。\n\n%s
+Retry the download ||| 重新下载
+Downloads SMOO-Plus again from its authors' GitHub release, in the background. Nothing is installed until the whole download is checked. ||| 再次从作者的 GitHub 发布在后台下载 SMOO-Plus。在整份下载校验完成之前，不会安装任何内容。
+Remove the downloaded SMOO-Plus ||| 删除已下载的 SMOO-Plus
+Removes the copy this app downloaded (not one in mods/). Turn Online multiplayer (SMOO-Plus) off and on again to download it again. ||| 删除本应用下载的副本（不包括 mods/ 中的副本）。关闭再开启“在线多人游戏 (SMOO-Plus)”即可重新下载。
+SMOO-Plus ||| SMOO-Plus
+Gives the game a network connection and runs SMOO-Plus's code (the copy the app downloads, or one in mods/), for online co-op. ||| 为游戏提供网络连接，并运行 SMOO-Plus 的代码（本应用下载的副本，或 mods/ 中的副本），用于在线合作。
+It needs game 1.0.0, and these game files are another version, so it can't run. ||| 它需要游戏 1.0.0，而这些游戏文件是另一个版本，因此无法运行。
+The game can't run this copy; the log says why. ||| 游戏无法运行此副本；原因见日志。

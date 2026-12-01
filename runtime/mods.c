@@ -24,6 +24,7 @@
 // the game runs shows up at the next start.
 static ModInfo *g_mods;
 static int g_nmods;
+static bool g_managed;  // g_mods' last entry is the downloaded copy (not in the menu's list, mods_count)
 static bool g_scanned, g_changed;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -82,10 +83,11 @@ static int count_files(const char *dir, const char *rel, ModInfo *mod) {
     return n;
 }
 
-static ModInfo *add(ModInfo **v, int *n, int *cap, const char *id) {
+static ModInfo *add(ModInfo **v, int *n, int *cap, const char *root, const char *id) {
     if (*n == *cap) { *cap = *cap ? *cap * 2 : 16; *v = realloc(*v, sizeof **v * *cap); }
     ModInfo *m = &(*v)[(*n)++];
     memset(m, 0, sizeof *m);
+    snprintf(m->root, sizeof m->root, "%s", root);
     strlcpy(m->id, id, sizeof m->id);
     mod_name(id, m->name, sizeof m->name);
     m->on = !settings_mod_off(id);
@@ -191,23 +193,24 @@ static int sha256_file(const char *path, uint8_t sha[32]) {
 
 // A mod's exefs/ folders: the one next to its romfs/ (mods/Luigi/romfs -> mods/Luigi/exefs) and the console layouts'
 // below it (mods/Luigi/atmosphere/contents/<title id>/exefs, mods/contents/<title id>/exefs). An exefs/ mod's own
-// folder (mods/Luigi/exefs) is its only one. n (at most 3) are put in out.
-static int code_dirs(const char *id, char out[3][600]) {
-    char p[512];
+// folder (mods/Luigi/exefs) is its only one. `root` + `id` are the mod's (runtime/mods.h: the downloaded copy's too);
+// n (at most 3) are put in out.
+static int code_dirs(const char *root, const char *id, char out[3][1400]) {
+    char p[1024];
     snprintf(p, sizeof p, "%s", id);
     size_t n = strlen(p);
     if (n > 6 && (!strcasecmp(p + n - 6, "/romfs") || !strcasecmp(p + n - 6, "/exefs"))) p[n -= 6] = 0;
     int k = 0;
-    snprintf(out[k++], 600, MODS_DIR "/%s/exefs", p);
-    snprintf(out[k++], 600, MODS_DIR "/%s/atmosphere/contents/" TITLE_ID "/exefs", p);
-    snprintf(out[k++], 600, MODS_DIR "/%s/contents/" TITLE_ID "/exefs", p);
+    snprintf(out[k++], 1400, "%s/%s/exefs", root, p);
+    snprintf(out[k++], 1400, "%s/%s/atmosphere/contents/" TITLE_ID "/exefs", root, p);
+    snprintf(out[k++], 1400, "%s/%s/contents/" TITLE_ID "/exefs", root, p);
     return k;
 }
 
 // A file of one of those folders ("subsdk4"), the first that has it: true, out = its host path
-static bool code_file(const char *id, const char *file, char *out, size_t cap) {
-    char dirs[3][600];
-    int n = code_dirs(id, dirs);
+static bool code_file(const char *root, const char *id, const char *file, char *out, size_t cap) {
+    char dirs[3][1400];
+    int n = code_dirs(root, id, dirs);
     struct stat sb;
     for (int i = 0; i < n; i++) {
         snprintf(out, cap, "%s/%s", dirs[i], file);
@@ -272,14 +275,15 @@ int mods_code_os(void) {
 static int code_state(ModInfo *m, const CodeMod *(*known)(const uint8_t sha256[32])) {
     m->code_state = MOD_CODE_NONE;
     if (!m->code) return MOD_CODE_NONE;
-    char dirs[3][600], path[1400];
-    int n = code_dirs(m->id, dirs), kind = CODEMOD_NONE;
+    char dirs[3][1400], path[1600];
+    int n = code_dirs(m->root, m->id, dirs), kind = CODEMOD_NONE;
     for (int i = 0; i < n && kind == CODEMOD_NONE; i++) kind = exefs_kind(dirs[i]);  // (its own exefs/ first)
     if (kind == CODEMOD_OTHER) {
         m->code_state = MOD_CODE_OTHER;
         return MOD_CODE_OTHER;
     }
-    if (kind != CODEMOD_SUBSDK4 || !code_file(m->id, "subsdk4", path, sizeof path)) return MOD_CODE_NONE;  // (main, patches: as before)
+    // (main, patches: as before)
+    if (kind != CODEMOD_SUBSDK4 || !code_file(m->root, m->id, "subsdk4", path, sizeof path)) return MOD_CODE_NONE;
     if (sha256_file(path, m->code_sha256) != SHA_KNOWN) {
         m->code_state = MOD_CODE_UNKNOWN;
         return MOD_CODE_UNKNOWN;
@@ -293,6 +297,48 @@ static int code_state(ModInfo *m, const CodeMod *(*known)(const uint8_t sha256[3
     snprintf(m->code_game, sizeof m->code_game, "%s", cm->game_name);
     m->code_state = mods_code_state(game_matches(cm), cm, mods_code_os(), settings_online());
     return m->code_state;
+}
+
+// ---- the app's own copy of SMOO-Plus (Settings > Online's download, runtime/smoo_install.c)
+// The folder it is kept in, under a data root: <root>/online. Not mods/: that folder is the player's (the Mods tab lists
+// it and its "Open mods folder" opens it), while this copy is the app's - its presence is the "installed" state (no
+// settings.ini key to get out of step with the files), turning the switch off keeps it for the next start, and a copy
+// the player put in mods/ stays theirs to switch, with theirs winning.
+bool mods_online_dir(const char *data_root, char *out, size_t cap) {
+    if (!data_root || !*data_root) return false;
+    return (size_t)snprintf(out, cap, "%s/online", data_root) < cap;
+}
+
+bool mods_download_root(char *out, size_t cap) { return mods_online_dir(rt_data_root(), out, cap); }
+
+// The downloaded copy's exefs/subsdk4 - what makes it installed (the installer publishes only a checked copy) - and its
+// ModInfo, filled as scan_once would for a mod in mods/. Its id ends in /romfs, as a mod's does: mods_files walks its
+// romfs/ and code_dirs strips the last part for its exefs/. code_state hashes the file once here (a known release:
+// ACTIVE with Online multiplayer on and 1.0.0's game files).
+bool mods_download_info(ModInfo *out) {
+    char root[1024], sub[1500], dir[1500];
+    if (!out || !mods_download_root(root, sizeof root)) return false;
+    snprintf(sub, sizeof sub, "%s/%s/exefs/subsdk4", root, CODEMOD_SMOO_FOLDER);
+    struct stat sb;
+    if (stat(sub, &sb) != 0 || S_ISDIR(sb.st_mode)) return false;
+    memset(out, 0, sizeof *out);
+    snprintf(out->id, sizeof out->id, "%s/romfs", CODEMOD_SMOO_FOLDER);
+    mod_name(out->id, out->name, sizeof out->name);
+    snprintf(out->root, sizeof out->root, "%s", root);
+    out->managed = true;
+    out->on = true;
+    out->code = true;
+    snprintf(dir, sizeof dir, "%s/%s/romfs", root, CODEMOD_SMOO_FOLDER);
+    out->romfs = is_dir(dir);
+    if (out->romfs) out->files = count_files(dir, "", out);
+    code_state(out, codemod_known);
+    return true;
+}
+
+// What a mod is called in the log and the menu: mods/<id>, or the downloaded copy's online/<id>
+static const char *mod_where(const ModInfo *m, char *buf, size_t cap) {
+    snprintf(buf, cap, "%s/%s", m->managed ? "online" : MODS_DIR, m->id);
+    return buf;
 }
 
 // The romfs/ and exefs/ folders under mods/ (the console layout's are 5 levels down)
@@ -310,11 +356,11 @@ static void scan(const char *rel, int depth, ModInfo **v, int *n, int *cap) {
         if (!is_dir(h2)) continue;
         if (title_id(e->d_name) && strcasecmp(e->d_name, TITLE_ID)) continue;  // another game's
         if (!strcasecmp(e->d_name, "romfs")) {
-            ModInfo *m = add(v, n, cap, r2);
+            ModInfo *m = add(v, n, cap, MODS_DIR, r2);
             m->romfs = true;
             m->files = count_files(h2, "", m);
         } else if (!strcasecmp(e->d_name, "exefs") || !strcasecmp(e->d_name, "exefs_patches")) {  // (code_patches.c)
-            if (count_files(h2, "", NULL)) add(v, n, cap, r2)->code = true;  // (merged into its romfs/ mod below)
+            if (count_files(h2, "", NULL)) add(v, n, cap, MODS_DIR, r2)->code = true;  // (merged into its romfs/ mod below)
         } else if (depth < 6) {
             scan(r2, depth + 1, v, n, cap);
         }
@@ -371,12 +417,38 @@ static void scan_once(void) {
         // one code mod at a time: two on, and neither runs (the menu says why, code_blocked). Each subsdk4 is hashed once
         // here (code_state), and mods_codemod_scan reads that hash: no second read of the file.
         for (int i = 0; i < n; i++) if (v[i].code) code_state(&v[i], codemod_known);
+        // The app's own copy (Settings > Online's download): a switched-on code mod of its own while Online multiplayer
+        // is on - unless the player's own copy in mods/ is on and runs, which wins (never two code mods). Off: it isn't
+        // in the list at all, so the scan is exactly the vanilla one. (settings_online: this run's, read once.)
+        bool downloaded = false;
+        if (settings_online()) {
+            ModInfo dl;
+            if (mods_download_info(&dl)) {
+                int own = 0;
+                for (int i = 0; i < n; i++) own += v[i].on && v[i].code_state == MOD_CODE_ACTIVE;
+                if (!own) {
+                    if (n == cap) { cap = cap ? cap * 2 : 16; v = realloc(v, sizeof *v * cap); }
+                    v[n++] = dl;
+                    downloaded = true;
+                }
+            }
+        }
         single_mod_rule(v, n);
         if (n > 1) qsort(v, n, sizeof *v, mod_cmp);
-        g_mods = v, g_nmods = n;
+        // (the downloaded copy last: the player's own mods' files win over its, and mods_count - the menu's list - stops
+        // before it, as it isn't a mod the player put in mods/)
+        if (downloaded)
+            for (int i = 0; i < n; i++)
+                if (v[i].managed) {
+                    ModInfo m = v[i];
+                    memmove(v + i, v + i + 1, sizeof *v * (size_t)(n - i - 1));
+                    v[n - 1] = m;
+                    break;
+                }
+        g_mods = v, g_nmods = n, g_managed = downloaded;
         for (int i = 0; i < n; i++) {
             int pf = 0, mine;
-            if (v[i].code) code_patches_count(v[i].id, &pf, &mine);
+            if (v[i].code && !v[i].managed) code_patches_count(v[i].id, &pf, &mine);  // (the download holds no patches)
             static char patches[96];
             snprintf(patches, sizeof patches, " (%d IPS / pchtxt patch file%s)", pf, pf == 1 ? "" : "s");
             const char *state = "";
@@ -396,14 +468,15 @@ static void scan_once(void) {
                 state = why_os;
             }
             else if (v[i].code_state == MOD_CODE_NEEDS_ONLINE)
-                state = " (its code mod needs Online multiplayer (SMOO-Plus) on - Mods > Online)";
+                state = " (its code mod needs Online multiplayer (SMOO-Plus) on - Settings > Online)";
             else if (v[i].code_state == MOD_CODE_UNKNOWN) state = " (its code mod isn't one this version knows: can't be used)";
             else if (v[i].code_state == MOD_CODE_OTHER) state = " (its code mod isn't a subsdk4: can't be used)";
             else if (v[i].code_blocked) state = " (another code mod is on: only one can run)";
             else if (v[i].code_state == MOD_CODE_ACTIVE) state = v[i].on ? " (its code mod runs)" : " (its code mod is off)";
             else if (v[i].code) state = pf ? patches : " (its code patches can't be used)";
-            LOG("[mods] %s (mods/%s): %s, %d files%s%s%s\n", v[i].name, v[i].id, v[i].on ? "on" : "off", v[i].files,
-                v[i].code_name[0] ? ", code mod " : "", v[i].code_name, state);
+            char where[1300];
+            LOG("[mods] %s (%s): %s, %d files%s%s%s\n", v[i].name, mod_where(&v[i], where, sizeof where),
+                v[i].on ? "on" : "off", v[i].files, v[i].code_name[0] ? ", code mod " : "", v[i].code_name, state);
         }
     }
     pthread_mutex_unlock(&g_lock);
@@ -433,8 +506,8 @@ bool mods_codemod_scan(CodeModState *state) {
         }
         else if (g_mods[i].code_state == MOD_CODE_NEEDS_ONLINE) {
             on++;
-            LOG("[mods] %s is on, and its code mod needs Online multiplayer (SMOO-Plus) on (Mods > Online): the game code "
-                "stays the vanilla library's\n", g_mods[i].name);
+            LOG("[mods] %s is on, and its code mod needs Online multiplayer (SMOO-Plus) on (Settings > Online): the game "
+                "code stays the vanilla library's\n", g_mods[i].name);
         }
     }
     if (on > 1) {  // (not with the other one on: one at a time, and only one runs; single_mod_rule says which)
@@ -444,25 +517,34 @@ bool mods_codemod_scan(CodeModState *state) {
     for (int i = 0; i < g_nmods && !pick; i++)
         if (g_mods[i].on && !g_mods[i].code_blocked && g_mods[i].code_state == MOD_CODE_ACTIVE) pick = &g_mods[i];
     if (on != 1 || !pick) return false;
-    char path[1400];
-    if (!code_file(pick->id, "subsdk4", path, sizeof path)) return false;
+    char path[1600];
+    if (!code_file(pick->root, pick->id, "subsdk4", path, sizeof path)) return false;
     memcpy(state->sha256, pick->code_sha256, sizeof state->sha256);
     const CodeMod *cm = codemod_known(state->sha256);
     if (!cm) return false;
     state->mod = cm;
+    state->downloaded = pick->managed;
     snprintf(state->path, sizeof state->path, "%s", path);
     for (int i = 0; i < 8; i++) snprintf(state->sha + 2 * i, 3, "%02x", state->sha256[i]);
-    LOG("[mods] code mod %s: mods/%s, %s (%s)\n", cm->name, pick->id, path, state->sha);
+    char where[1300];
+    LOG("[mods] code mod %s: %s, %s (%s)\n", cm->name, mod_where(pick, where, sizeof where), path, state->sha);
     return true;
 }
 
 int mods_count(void) {
     scan_once();
-    return g_nmods;
+    return g_nmods - (g_managed ? 1 : 0);  // (the downloaded copy is last and not one of the player's mods)
 }
 
 const ModInfo *mods_get(int i) {
     return i >= 0 && i < mods_count() ? &g_mods[i] : NULL;
+}
+
+const ModInfo *mods_own_code_mod(void) {
+    scan_once();
+    for (int i = 0; i < g_nmods; i++)
+        if (!g_mods[i].managed && g_mods[i].on && g_mods[i].code_state == MOD_CODE_ACTIVE) return &g_mods[i];
+    return NULL;
 }
 
 void mods_set_on(int i, bool on) {
@@ -500,14 +582,14 @@ bool mods_dir_url(char *out, size_t cap) {
 // ---- the files of the switched-on mods, for fs.c
 
 static void walk(int mod, const char *root, const char *rel, ModFile **v, int *n, int *cap) {
-    char dirp[1400];
+    char dirp[1800];
     snprintf(dirp, sizeof dirp, "%s%s%s", root, rel[0] ? "/" : "", rel);
     DIR *d = opendir(dirp);
     if (!d) return;
     struct dirent *e;
     while ((e = readdir(d))) {
         if (e->d_name[0] == '.') continue;
-        char r2[1024], h2[1400];
+        char r2[1024], h2[1800];
         snprintf(r2, sizeof r2, "%s%s%s", rel, rel[0] ? "/" : "", e->d_name);
         snprintf(h2, sizeof h2, "%s/%s", root, r2);
         struct stat sb;
@@ -535,8 +617,8 @@ int mods_files(ModFile **out) {
         m->replaced = m->added = m->shadowed = m->skipped = 0;
         m->applied = m->on && m->romfs;
         if (!m->applied) continue;
-        char root[600];
-        snprintf(root, sizeof root, MODS_DIR "/%s", m->id);
+        char root[1400];
+        snprintf(root, sizeof root, "%s/%s", m->root, m->id);
         walk(i, root, "", &v, &n, &cap);
     }
     if (n > 1) qsort(v, n, sizeof *v, file_cmp);
