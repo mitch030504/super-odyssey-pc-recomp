@@ -116,3 +116,10 @@ blocked: OK. Fork line local 6ebd4c0 7c06633 c4c6572; CI 46680244876 pending.
 ---
 ## 2026-12-01 16:49 CET - claude (Opus 5.5, profile 4) - Linux CI fix verified
 CI 46680244876 green with the mirror list (caches saved); 46682278226 restored both caches, no downloads, 6.5 min.
+---
+## 2026-12-01 17:47 CET - claude (Opus 5.5, profile 4) - Released 1.1.0.2; upstream PR #225
+Fork main 36f2e2a, release v1.1.0.2 (zip, AppImage, DMG; smoke-tested zip under Proton and AppImage on/off; updater OK).
+Upstream PR #225: build download/container fixes on upstream main, CI green on all three OSes.
+---
+## 2026-12-01 18:33 CET - claude (Opus 5.5, profile 4) - Handoff commit pushed to fork main (owner: "go ahead")
+.ai/ notes only (release 1.1.0.2, PR #225); no code, no release.

@@ -1,8 +1,20 @@
 # Agent Handoff
-Last updated: 2026-12-01 16:32 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
+Last updated: 2026-12-01 17:47 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
 
 ## Active Work
-- **Linux CI robustness (owner, 2026-12-01 "why not fix the linux issue?") - DONE on the fork line (local, not pushed).**
+- **Released: Super Odyssey PC Recomp SMOO 1.1.0.2 (owner "go ahead", 2026-12-01).** Fork `main` = 36f2e2a (fast-forward
+  from 43a1f17): the multiplayer switch, macOS SMOO-Plus + rtld slot, upstream main merge, the CI download/container
+  fixes, README (1.1.0.2, the switch, macOS). https://github.com/mitch030504/super-odyssey-pc-recomp/releases/tag/v1.1.0.2
+  with Windows zip, AppImage and macOS DMG, all from CI on ci/release-1.1.0.2 (runs 46689731168, 46689728642; branch
+  deleted). Notes: ~/sopr-wk/release-1.1.0.2.md (upgrade: the 1.1.0.1 "Online" setting is the same key - on stays on).
+  Tested before publishing: Windows zip under Proton (root2: connect 127.0.0.1:1031, Cap Kingdom, Restart game,
+  reconnect, screenshot OK); AppImage with a 1.1.0.1-style settings.ini online=1 (mod, connect, restart, reconnect,
+  screenshots OK) and online=0 (vanilla library, NEEDS_ONLINE message, no connection, title screen). Updater: 1.1.0.1 sees
+  v1.1.0.2, 1.1.0.2 sees itself current. DMG: built + test-mac-native on CI only, not run on a Mac.
+- **Upstream PR #225 (owner "go ahead")**: pr/ci-downloads (5e36b16, 3 commits on upstream main cba384d, no fork run
+  numbers), independent of #222-#224; fork CI green on Linux/Windows (46689555719) and macOS (46694319157). Body:
+  ~/sopr-wk/prci/body.md. Upstream PRs open: #222 #223 #224 #225.
+- **Linux CI robustness (owner, 2026-12-01 "why not fix the linux issue?") - DONE, in fork main 1.1.0.2 and upstream PR #225.**
   - Session: [sessions/2026-12-01/163200-claude-linux-ci-downloads.md](sessions/2026-12-01/163200-claude-linux-ci-downloads.md).
   - Two external outages broke the Linux job: GitHub's asset host (HTTP 618, type2-runtime) and archive/security.ubuntu.com
     unreachable from GitHub's runners (>10 min, while azure.archive.ubuntu.com and kernel.org answered).
@@ -34,8 +46,7 @@ Last updated: 2026-12-01 16:32 CET by claude (Claude Opus 5.5, Claude Code, aisw
   - **Fork line (local smoo-plus, NOT pushed to fork main):** 8041dc0 + 73b33ca (the two macOS commits), 6c506ad merge of
     upstream main (a0e3156: macOS accepts Mach-O game libraries - upstream's fix, so ours was dropped), faae3cd docs.
     Linux in-game smoke OK (mod on, rtld 0x6fff000000, 11 aliases, no crash). CI on ci/smoo-plus-macos (runs
-    46661159940 macOS, 46661163092 Linux/Windows): all green, 43/0 on macOS. Pushing fork main / a release with macOS
-    DMG: ask the owner (also the switch commit 2e2630b is still unpushed).
+    46661159940 macOS, 46661163092 Linux/Windows): all green, 43/0 on macOS. Pushed in 1.1.0.2 (owner's OK).
   - Not verified: anything on a real Mac (the mod's menus through Metal, a connection, the players' build of the mod's
     library on macOS). The owner's Mac, if any, is the next step.
   - Linux CI's AppImage step sometimes fails on GitHub's asset host (HTTP 618 for type2-runtime) - external; rerun.
