@@ -1,7 +1,23 @@
 # Agent Handoff
-Last updated: 2026-12-01 15:06 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
+Last updated: 2026-12-01 16:32 CET by claude (Claude Opus 5.5, Claude Code, aisw profile 4, orchestrating opencode via the MCP)
 
 ## Active Work
+- **Linux CI robustness (owner, 2026-12-01 "why not fix the linux issue?") - DONE on the fork line (local, not pushed).**
+  - Session: [sessions/2026-12-01/163200-claude-linux-ci-downloads.md](sessions/2026-12-01/163200-claude-linux-ci-downloads.md).
+  - Two external outages broke the Linux job: GitHub's asset host (HTTP 618, type2-runtime) and archive/security.ubuntu.com
+    unreachable from GitHub's runners (>10 min, while azure.archive.ubuntu.com and kernel.org answered).
+  - Fork line (local smoo-plus, not pushed): 6ebd4c0 tools/fetch.sh (all build downloads: curl retries ~10 min, .part +
+    sha256, broken files deleted; CI caches build/linux/src and the macOS DMG job's source archives), 7c06633
+    (appimage.sh stops on a failed container build; Containerfile update+install retried ~10 min, apt update fails on
+    unfetched lists; container tagged by Containerfile hash and cached in CI via podman save/load), c4c6572 (amd64 apt
+    sources via mirror+file: azure, archive, kernel.org). Work clone ~/sopr-wk/wak-fetch (1470d21 d31ecfc b4f5c87), CI
+    branch ci/fetch-retry.
+  - Verified: local fake-server tests (fetch 21/21, appimage stub 9/9, apt retry stub 19/19); the real container built
+    with docker here with archive/security.ubuntu.com blocked (clang 21.1.8, Python 3.12.16); CI 46667035373 Windows +
+    46667030301 macOS green with the new fetch; CI 46671749074 Linux failed only because of the Ubuntu outage (the retry
+    worked as designed). CI 46680244876 (mirror list): Linux + Windows green, both caches saved; CI 46682278226: both caches restored,
+    container loaded, no apt / downloads, Linux job 6.5 min (was 9.5).
+  - Not in the upstream PRs (could be a small separate upstream PR - ask the owner).
 - **macOS (owner, 2026-12-01: "i need it to work with macos") - DONE in code + CI; not played on a Mac.**
   - Session: [sessions/2026-12-01/141933-claude-smoo-macos.md](sessions/2026-12-01/141933-claude-smoo-macos.md).
   - Found and fixed: with #224's rtld slot at 0x6FFF000000 the **macOS app could not start at all** (switch on or off):

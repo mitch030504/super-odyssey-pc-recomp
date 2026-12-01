@@ -108,3 +108,11 @@ macOS rtld slot below it. Session: sessions/2026-12-01/141933-claude-smoo-macos.
 Mach VM aliases + macOS rtld slot below 0xFC0000000 (the PR's 0x6FFF000000 kept the macOS app from starting at all).
 macOS CI: compile, test-mac-native 43/0, DMG; Linux/Windows CI green. #224 head 785576a (squashed, body updated).
 Fork line local: 8041dc0 73b33ca 6c506ad(upstream main merge) faae3cd; CI on ci/smoo-plus-macos (6c506ad) green on macOS (43/0, DMG) + Linux + Windows (runs 46661159940, 46661163092); fork main not pushed.
+---
+## 2026-12-01 16:32 CET - claude (Opus 5.5, profile 4) - Linux CI: downloads and Ubuntu packages survive outages
+tools/fetch.sh retries + sha/.part for every build download; container: retried apt, real failure, mirror list
+(azure/archive/kernel.org), CI caches for downloads and the container. Real container build with Ubuntu's archive
+blocked: OK. Fork line local 6ebd4c0 7c06633 c4c6572; CI 46680244876 pending.
+---
+## 2026-12-01 16:49 CET - claude (Opus 5.5, profile 4) - Linux CI fix verified
+CI 46680244876 green with the mirror list (caches saved); 46682278226 restored both caches, no downloads, 6.5 min.
