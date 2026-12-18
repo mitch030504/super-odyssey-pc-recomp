@@ -12,18 +12,19 @@
 #include "rt.h"       // MAIN_BASE, SUBSDK0_BASE, SDK_BASE
 
 // The one SMOO-Plus release the app installs itself (Settings > Online: runtime/smoo_install.c), from the mod's own
-// GitHub release - the recomp fork's SR-1.0.0 build, the only known one whose code runs on Windows, Linux and macOS
-// (alias64k, below: the KNOWN table's "SMOO-Plus SR-1.0.0 (recomp fork)"). One place says which release the app
-// installs: the zip's size and SHA-256, and the SHA-256 of the subsdk4 it must hold (its folder's exefs/subsdk4), are
-// checked before any of it is extracted or used.
-#define CODEMOD_SMOO_RELEASE "sr-1.0.0-recomp.1"
-#define CODEMOD_SMOO_NAME "SMOO-Plus SR-1.0.0 (recomp fork)"  // (the KNOWN table's name, for the settings' status row)
+// GitHub release - the recomp fork's 0.6.0-pre build: the full mod (gamemodes, twists), its packets the server's, and
+// LibHakkun with 64 KB-congruent aliases so its code runs on Windows, Linux and macOS (alias64k, below: the KNOWN
+// table's "SMOO-Plus 0.6.0-pre (recomp fork)"). One place says which release the app installs: the zip's size and
+// SHA-256, and the SHA-256 of the subsdk4 it must hold (its folder's exefs/subsdk4), are checked before any of it is
+// extracted or used.
+#define CODEMOD_SMOO_RELEASE "0.6.0-pre-recomp.1"
+#define CODEMOD_SMOO_NAME "SMOO-Plus 0.6.0-pre (recomp fork)"  // (the KNOWN table's name, for the settings' status row)
 #define CODEMOD_SMOO_ZIP_URL                                                                                              \
-    "https://github.com/mitch030504/SMOO-Plus/releases/download/" CODEMOD_SMOO_RELEASE "/SMOO-Plus-SR-1.0.0-recomp.zip"
-#define CODEMOD_SMOO_ZIP_SIZE 2518514ull
-#define CODEMOD_SMOO_ZIP_SHA256 "65012748f41becf4fabb6160f8eb9581e7667df3625706adc9d355a940f1c1b5"
-#define CODEMOD_SMOO_SUBSDK4_SHA256 "fe0c76d5cf54263e29f0d961a0afdd39735469fd60b25e15b83c0d452d49b59f"
-#define CODEMOD_SMOO_FOLDER "SMOO-Plus-SR-recomp"  // the zip's one folder: what the installed copy's folder is named
+    "https://github.com/mitch030504/SMOO-Plus/releases/download/" CODEMOD_SMOO_RELEASE "/SMOO-Plus-0.6.0-pre-recomp.zip"
+#define CODEMOD_SMOO_ZIP_SIZE 4105862ull
+#define CODEMOD_SMOO_ZIP_SHA256 "66727d501669a0c6057cf847d558fade3fe7ccf5f6f438fbb58e59bc686f48c6"
+#define CODEMOD_SMOO_SUBSDK4_SHA256 "6c6a759dfc7ad8abd3f04a4706ea53a1f6354302fbfab51d5be414144467c277"
+#define CODEMOD_SMOO_FOLDER "SMOO-Plus-0.6.0-pre-recomp"  // the zip's one folder: what the installed copy's folder is named
 
 // The game version a mod needs: main's build id, first 8 bytes. (1.0.0's)
 #define CODEMOD_GAME_100_MAIN_BUILDID 0x3ca12dfaaf9c82daull
@@ -50,7 +51,7 @@ bool codemod_runs_on(const CodeMod *cm, int os);
 // Could a known, switched-on code mod load this start - asked before the guest window is reserved (Windows: the window
 // has to be placeholders for the mod's RW aliases, and the reservation happens before codemod_scan). Reads files only:
 // a known subsdk4 for these game files in one of the places the data root can be (a mod in mods/, or the app's own
-// downloaded copy in online/SMOO-Plus-SR-recomp/, runtime/smoo_install.c), with Online multiplayer (SMOO-Plus) on.
+// downloaded copy in online/SMOO-Plus-0.6.0-pre-recomp/, runtime/smoo_install.c), with Online multiplayer (SMOO-Plus) on.
 // False: the plain window, as without a mod.
 bool codemod_peek(void);
 

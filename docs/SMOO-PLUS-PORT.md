@@ -386,3 +386,30 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   on macOS 15.8 and 26.7 found the reserved range that kept the app with the rtld slot at 0x6FFF000000 from starting.
 - *Not verified:* playing on a Mac (no Mac here: the mod's menus through Metal, a connection); the whole game with a GPU on real Windows hardware (none here: the game ran
   under Proton, the Windows-specific runtime parts natively on the CI's Windows machine).
+
+## 0.6.0-pre as the downloaded build (2026-12-18, issue #301)
+
+The gamemode support the issue asks for is the full mod, which the 0.6.0-pre line has and
+speedrun-clean (SR-1.0.0) does not. Owner's constraint: one mod, compatible with the existing
+servers - so the 0.6.0-pre line was kept and brought to the server's protocol instead of adding a
+second build.
+
+- Source: upstream `48ec5e9` (the 0.6.0-pre release commit), branch `0.6.0-pre-recomp` in
+  mitch030504/SMOO-Plus. `tools/mod_sites.py --release 0.6.0-pre` on it gives the same 51 sites as
+  `data/mods/smoo-plus/0.6.0-pre.json` (0 differences), so the manifest is unchanged.
+- Wire protocol: at that commit the PacketType enum already matches Smoo-Plus-Server's for the
+  shared types (the mod's own types follow GAMESTART). The one mismatch was CLIENTINIT, which
+  carried a 0x20-byte version string the server doesn't send: removed (the version is no longer
+  read or shown).
+- LibHakkun: `recomp-alias-060` (mitch030504/LibHakkun, d1822702 + the 64 KB-congruent `mapRoToRw`
+  change), so the aliases work on Windows too.
+- Build: the repo Dockerfile's devkitPro step fails on current `ubuntu:24.04` (`/etc/mtab` already
+  exists; `ln -sf`), and apt.devkitpro.org refused this host, so the build ran on the
+  `devkitpro/devkita64` image with clang 19 + lld 19 and LibHakkun's stdlib
+  (`gh release download stdlib-19.1.0-2 -R fruityloops1/LibHakkun`), as the CI workflow does.
+- Release: `0.6.0-pre-recomp.1` (`subsdk4` sha256 `6c6a759d...`, zip `66727d50...`), now what
+  Settings > Online pins (runtime/codemod.h).
+- Verified in the recomp on Linux: the mod boots, connects to a Smoo-Plus-Server, two clients see
+  each other (name tags), the debug menu opens (ZR + Up, held), and Hide and Seek toggles
+  (L + Down) with its overlay on. The pause menu did not open from injected Return in these runs;
+  the mod's own gamemode shortcut did, so the mode is controllable without it.
