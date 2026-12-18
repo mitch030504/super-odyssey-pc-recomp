@@ -9,8 +9,8 @@ off the port behaves exactly as without this feature - no network, and no SMOO-P
 
 1. Set up the game as usual, from **version 1.0.0** game files (SMOO-Plus is made for 1.0.0, not 1.4.1).
 2. Open **Settings > Online** and turn **Online multiplayer (SMOO-Plus)** on. Set a **Player name** there too.
-3. The app downloads SMOO-Plus from the mod's own GitHub release in the background (about 2.5 MB), checks it, and keeps
-   it next to your game files (`online/SMOO-Plus-SR-recomp/`): there is no zip to unzip and nothing to put in `mods/`.
+3. The app downloads SMOO-Plus from the mod's own GitHub release in the background (about 4 MB), checks it, and keeps
+   it next to your game files (`online/SMOO-Plus-0.6.0-pre-recomp/`): there is no zip to unzip and nothing to put in `mods/`.
    The row under the switch says when it is installed; if it can't be downloaded, it says why and has **Retry**. With
    the switch on, a start that finds no whole copy (after **Remove the downloaded SMOO-Plus**, or after a copy failed
    its check) and no runnable copy of your own in `mods/` starts the download then too, without opening this page; the
@@ -20,10 +20,11 @@ off the port behaves exactly as without this feature - no network, and no SMOO-P
 5. The mod asks for a server the first time. **Settings > Online > Server** lists the public servers from smoo.it; the
    pick fills in the mod's keyboard.
 
-The copy the app downloads is the recomp fork's **SR-1.0.0** build
-([mitch030504/SMOO-Plus](https://github.com/mitch030504/SMOO-Plus/releases)), the only known build whose code runs on
-Windows, Linux and macOS. The app pins the release's zip and its `subsdk4` by SHA-256 and refuses anything else: a
-damaged download, or code that isn't that release's, is never unpacked or used.
+The copy the app downloads is the recomp fork's **0.6.0-pre** build
+([mitch030504/SMOO-Plus](https://github.com/mitch030504/SMOO-Plus/releases)): the full mod - Hide and Seek, Sardines,
+Freeze Tag, twists - with its packets matching Smoo-Plus-Server's protocol, and LibHakkun's memory aliases at 64
+KB-congruent addresses so its code runs on Windows, Linux and macOS. The app pins the release's zip and its `subsdk4` by
+SHA-256 and refuses anything else: a damaged download, or code that isn't that release's, is never unpacked or used.
 
 Switching it off returns the game to vanilla (no network, no SMOO-Plus); the download is kept, so switching it on again
 is instant. **Remove the downloaded SMOO-Plus** deletes it.
@@ -37,13 +38,15 @@ multiplayer (SMOO-Plus)** on. The known builds (others are refused, with the rea
 
 | Build | Windows | Linux | macOS |
 |---|---|---|---|
-| SMOO-Plus SR-1.0.0, recomp fork build (the one Settings > Online downloads) | yes | yes | yes |
+| SMOO-Plus 0.6.0-pre, recomp fork build (the one Settings > Online downloads) | yes | yes | yes |
+| SMOO-Plus SR-1.0.0, recomp fork build (the one it downloaded before) | yes | yes | yes |
 | SMOO-Plus SR-1.0.0 (official release) | no - its memory aliases can't be mapped on Windows | yes | no - same reason |
 | SMOO-Plus 0.6.0-pre (official release) | no - same reason | yes | no - same reason |
 
-The recomp fork build is SR-1.0.0 with two changes: a NULL check (the official build crashes on a first boot without a
-save) and LibHakkun mapping its memory aliases at 64 KB-aligned addresses, which Windows requires and macOS' 16 KB pages
-accept.
+The recomp fork builds are the official releases with two changes: LibHakkun mapping its memory aliases at 64 KB-aligned
+addresses, which Windows requires and macOS' 16 KB pages accept, and (0.6.0-pre) the server's packet numbering and
+CLIENTINIT layout so it speaks Smoo-Plus-Server's protocol. The earlier SR fork build also fixed a NULL crash on a first
+boot without a save.
 
 ## How it works
 
@@ -56,7 +59,7 @@ accept.
   no whole copy installed (`smoo_install_boot`) - downloads the release
   (`runtime/download.h`, the updater's HTTPS transport), checks the zip's size and SHA-256, unpacks it with bsdtar
   (Windows' system tar) into a temporary folder, checks the unpacked `subsdk4`'s SHA-256 and its `romfs/`, and only then
-  renames it into `online/SMOO-Plus-SR-recomp/` - so the game's scan only ever sees a whole, checked copy. The scan
+  renames it into `online/SMOO-Plus-0.6.0-pre-recomp/` - so the game's scan only ever sees a whole, checked copy. The scan
   treats it as a switched-on code mod while the switch is on (its `romfs/` layered under the player's own mods'),
   which is what makes the setup build its library at the next start exactly as a `mods/` install does. The release
   itself can't ship with the app: its `romfs/` holds modified copies of the game's own layout files.

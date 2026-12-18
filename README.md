@@ -12,14 +12,15 @@
 ## This fork: SMOO
 
 **Super Odyssey PC Recomp SMOO** (version **1.2.0.2**) is this fork's own app: upstream's **Super Odyssey PC Recomp
-1.2.0** plus **SMOO-Plus SR-1.0.0**, online co-op for *Super Mario Odyssey*. It has its own name, its own data folder and
+1.2.0** plus **SMOO-Plus 0.6.0-pre**, online co-op for *Super Mario Odyssey* (the full mod: Hide and Seek, Sardines,
+Freeze Tag, twists). It has its own name, its own data folder and
 its own updates ([Releases](https://github.com/mitch030504/super-odyssey-pc-recomp/releases)), so it never reads, moves
 or deletes an upstream install's data - both can sit on the same PC.
 
 - **The mod** is the recomp fork build of SMOO-Plus, release
-  [`sr-1.0.0-recomp.1`](https://github.com/mitch030504/SMOO-Plus/releases/tag/sr-1.0.0-recomp.1): SMOO-Plus SR-1.0.0
-  with the first-boot crash fixed and LibHakkun's memory aliases at 64 KB-aligned addresses (needed on Windows),
-  built by the mod's own CI. The app knows that build and runs it as the game's fourth
+  [`0.6.0-pre-recomp.1`](https://github.com/mitch030504/SMOO-Plus/releases/tag/0.6.0-pre-recomp.1): SMOO-Plus 0.6.0-pre
+  speaking Smoo-Plus-Server's packet protocol, with LibHakkun's memory aliases at 64 KB-aligned addresses (needed on
+  Windows), built by the mod's own CI. The app knows that build and runs it as the game's fourth
   module.
 - **Turning it on**: **Settings > Online > Online multiplayer (SMOO-Plus)** - off by default. Switched on, the app
   downloads that release for you (from its GitHub release, checked against pinned checksums), and the next start builds
