@@ -25,6 +25,8 @@ bool bind_settings_load(const char *key, const char *val) { (void)key, (void)val
 void bind_settings_save(FILE *f) { (void)f; }
 bool plat_is_steam_deck(void) { return false; }
 uint64_t plat_total_ram(void) { return 16ull << 30; }
+int vk_first_start_gpu_type(void) { return 2; }  // (a discrete card: no low-end first start)
+unsigned long long vk_first_start_gpu_vram_mb(void) { return 8192; }
 
 // ---- the checks
 static char g_dir[1024], g_file[1200];
@@ -174,6 +176,58 @@ static void restore(void) {
     unlink(backup);
 }
 
+static bool file_has(const char *needle) {
+    char buf[16384];
+    FILE *f = fopen(g_file, "r");
+    assert(f);
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    return strstr(buf, needle) != NULL;
+}
+
+static void volumes(void) {
+    char backup[1200];
+    // no lines: both 100%, as before these settings existed
+    ini("show_fps = 0\n");
+    start();
+    assert(g_settings.volume_music == 100 && g_settings.volume_sfx == 100);
+    // loaded, clamped (0-200), saved and read back
+    ini("volume_music = 40\nvolume_sfx = 60\n");
+    start();
+    assert(g_settings.volume_music == 40 && g_settings.volume_sfx == 60);
+    settings_save();
+    assert(file_has("volume_music = 40\nvolume_sfx = 60\n"));
+    start();
+    assert(g_settings.volume_music == 40 && g_settings.volume_sfx == 60);
+    ini("volume_music = 999\nvolume_sfx = -3\n");
+    start();
+    assert(g_settings.volume_music == 200 && g_settings.volume_sfx == 0);
+    ini("volume_music = -1\nvolume_sfx = 500\n");
+    start();
+    assert(g_settings.volume_music == 0 && g_settings.volume_sfx == 200);
+    // the player's own, like the master volume: Restore defaults keeps them
+    ini("volume = 0.80\nvolume_music = 40\nvolume_sfx = 60\n");
+    start();
+    assert(settings_restore_switch(backup, sizeof backup));
+    assert(g_settings.volume > 0.79f && g_settings.volume < 0.81f);
+    assert(g_settings.volume_music == 40 && g_settings.volume_sfx == 60);
+    settings_save();
+    assert(file_has("volume_music = 40\nvolume_sfx = 60\n"));
+    unlink(backup);
+    // Tutorial videos (Display, #335): on unless turned off, saved and read back
+    ini("show_fps = 0\n");
+    start();
+    assert(g_settings.tutorial_videos);
+    ini("tutorial_videos = 0\n");
+    start();
+    assert(!g_settings.tutorial_videos);
+    settings_save();
+    assert(file_has("tutorial_videos = 0\n"));
+    start();
+    assert(!g_settings.tutorial_videos);
+}
+
 int main(void) {
     snprintf(g_dir, sizeof g_dir, "/tmp/sopr-settings-name-XXXXXX");
     assert(mkdtemp(g_dir));
@@ -185,6 +239,7 @@ int main(void) {
     round_trip();
     names();
     restore();
+    volumes();
     unlink(g_file);
     rmdir(g_dir);
     puts("settings player name: ok");

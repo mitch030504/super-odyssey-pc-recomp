@@ -261,6 +261,10 @@ static VkPipeline apply_pipeline(VkFormat fmt, bool debug) {
             .pStages = stages, .pVertexInputState = &vi, .pInputAssemblyState = &ia, .pViewportState = &vps,
             .pRasterizationState = &rs, .pMultisampleState = &ms, .pDepthStencilState = &ds, .pColorBlendState = &cbs,
             .pDynamicState = &dy, .layout = ao.glayout};
+        if (!g_vk.has_dyn_rendering) {
+            pi.pNext = NULL;
+            pi.renderPass = vk_color_render_pass(fmt, VK_IMAGE_LAYOUT_GENERAL, VK_ATTACHMENT_LOAD_OP_LOAD);
+        }
         VkResult r = vkCreateGraphicsPipelines(g_vk.dev, g_vk.pcache, 1, &pi, NULL, &p);
         if (r != VK_SUCCESS) { p = VK_NULL_HANDLE; fail("draw pipeline", r); }
     } else fail("draw shaders", 0);
@@ -383,11 +387,8 @@ void vk_gtao_apply(NvnTexture *color_t, NvnTexture *depth_t, uint64_t key) {
         {.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = gset, .dstBinding = 1, .descriptorCount = 1,
          .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &zi}};
     vkUpdateDescriptorSets(g_vk.dev, 2, gw, 0, NULL);
-    VkRenderingAttachmentInfo att = {.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO, .imageView = cview,
-        .imageLayout = VK_IMAGE_LAYOUT_GENERAL, .loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, .storeOp = VK_ATTACHMENT_STORE_OP_STORE};
-    VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {color->width, color->height}},
-        .layerCount = 1, .colorAttachmentCount = 1, .pColorAttachments = &att};
-    vkCmdBeginRendering(cb, &ri);
+    vk_begin_color_pass(cb, color->format, cview, VK_IMAGE_LAYOUT_GENERAL,
+                        (VkExtent2D){color->width, color->height}, VK_ATTACHMENT_LOAD_OP_LOAD, NULL);
     VkViewport vp = {0, 0, (float)color->width, (float)color->height, 0, 1};
     VkRect2D sc = {{0, 0}, {color->width, color->height}};
     vkCmdSetViewport(cb, 0, 1, &vp);
@@ -397,7 +398,7 @@ void vk_gtao_apply(NvnTexture *color_t, NvnTexture *depth_t, uint64_t key) {
     float a[8] = {strength, fade, fade * 2.0f, (float)debug, pj[10], pj[11], (float)step, zmode};
     vkCmdPushConstants(cb, ao.glayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof a, a);
     vkCmdDraw(cb, 3, 1, 0, 0);
-    vkCmdEndRendering(cb);
+    vk_end_color_pass(cb);
     vk_full_barrier(cb);
     if (slot >= 0) vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, tm.pool, 2 * slot + 1);
     ao.seq = vk_pending_seq();

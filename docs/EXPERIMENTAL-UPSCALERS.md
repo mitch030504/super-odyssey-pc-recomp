@@ -43,7 +43,7 @@ XeSS checks required instance/device extensions and features before Vulkan
 device creation. Unsupported requirements or a missing runtime leave ordinary
 rendering active. Successful initialization logs `[xess] context created`.
 XeSS can run on compatible non-Intel GPUs; the path used depends on the device.
-The game itself requires Vulkan 1.3 and its existing renderer features.
+The game itself requires Vulkan 1.3 (1.2 is experimental) and its existing renderer features.
 
 ## Integration and limits
 

@@ -1,4 +1,4 @@
-// In-game overlay menu (Dear ImGui). Open with F1 / Esc, or Minus+Plus (Back+Start) on a controller.
+// In-game overlay menu (Dear ImGui). Open with F1 / F8 (Esc pauses the game: its Options > PC Settings opens it too), or Minus+Plus (Back+Start) on a controller.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,6 +24,9 @@ bool menu_stats_visible(void);
 void menu_apply_window_requests(void *sdl_window);
 // Any thread: apply g_settings' window mode at the next menu_apply_window_requests (the setup's end: fullscreen).
 void menu_request_window_apply(void);
+// Any thread: open the menu at the next menu_apply_window_requests (the game's Options, hle/odyssey_options.c).
+void menu_request_open(void);
+void menu_request_quit(void);  // (hle/odyssey_exit_row.c: Exit Game asks "Quit game?")
 
 #if defined(__APPLE__) && defined(__OBJC__)
 // Render thread: draw the overlay into the drawable after the game image (no-op while closed).

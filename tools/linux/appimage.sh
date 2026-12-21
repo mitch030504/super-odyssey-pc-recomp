@@ -35,8 +35,14 @@ run() {  # image, command...: the checkout mounted at /src
     podman run --rm --arch "$arch" -v "$PWD:/src" -w /src -e SYSROOT=/src/build/linux/aarch64/sysroot "$img" "$@"
 }
 
-AMD=$(image amd64) || exit 1
-if [ "$ARCH" = aarch64 ]; then
+HOST_ARCH=$(uname -m)
+if [ "$ARCH" = "$HOST_ARCH" ]; then
+    # Native build (x86_64 on amd64, or aarch64 on ubuntu-24.04-arm): single container, no cross-compile or QEMU.
+    NATIVE=$(image "$PODARCH") || exit 1
+    run "$NATIVE" tools/linux/gen_helper.sh "$ARCH"
+    run "$NATIVE" tools/linux/package.sh "$ARCH"
+elif [ "$ARCH" = aarch64 ]; then
+    AMD=$(image amd64) || exit 1
     ARM=$(image arm64) || exit 1
     S=build/linux/aarch64/sysroot
     if [ ! -f "$S/.ok" ]; then  # the arm64 image's files: headers and libraries to cross-compile against
@@ -53,7 +59,8 @@ if [ "$ARCH" = aarch64 ]; then
         touch "$S/.ok"
     fi
     run "$ARM" tools/linux/gen_helper.sh aarch64
+    run "$AMD" tools/linux/package.sh "$ARCH"
 else
-    run "$AMD" tools/linux/gen_helper.sh x86_64
+    echo "cross-building $ARCH on $HOST_ARCH is not supported" >&2
+    exit 1
 fi
-run "$AMD" tools/linux/package.sh "$ARCH"

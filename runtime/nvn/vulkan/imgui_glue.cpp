@@ -12,7 +12,7 @@ extern "C" {
 extern "C" bool vk_imgui_backend_init(void) {
     if (ImGui::GetIO().BackendRendererUserData) return true;
     ImGui_ImplVulkan_InitInfo ii = {};
-    ii.ApiVersion = VK_API_VERSION_1_3;
+    ii.ApiVersion = g_vk.vk13 ? VK_API_VERSION_1_3 : VK_API_VERSION_1_2;
     ii.Instance = g_vk.inst;
     ii.PhysicalDevice = g_vk.phys;
     ii.Device = g_vk.dev;
@@ -23,11 +23,16 @@ extern "C" bool vk_imgui_backend_init(void) {
     ii.ImageCount = (g_vk.sc_count > 3 ? g_vk.sc_count : 3) + 1;  // vertex buffers rotate per image: cover frames in flight
     ii.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
     ii.PipelineCache = g_vk.pcache;
-    ii.UseDynamicRendering = true;
-    ii.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR;
-    ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
-    ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &g_vk.ui_format;  // (the SDR window's: with HDR output the menu
-    // is drawn into an SDR image of its own, device.c overlay_draw)
+    ii.UseDynamicRendering = g_vk.has_dyn_rendering;
+    if (g_vk.has_dyn_rendering) {
+        ii.PipelineRenderingCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO_KHR;
+        ii.PipelineRenderingCreateInfo.colorAttachmentCount = 1;
+        ii.PipelineRenderingCreateInfo.pColorAttachmentFormats = &g_vk.ui_format;  // (the SDR window's: with HDR output the menu
+        // is drawn into an SDR image of its own, device.c overlay_draw)
+    } else {
+        ii.RenderPass = vk_color_render_pass(g_vk.ui_format,
+            g_vk.sc_hdr ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ATTACHMENT_LOAD_OP_LOAD);
+    }
     bool ok = ImGui_ImplVulkan_Init(&ii);
     if (!ok) LOG("[vk] ImGui Vulkan backend init failed\n");
     return ok;

@@ -130,6 +130,7 @@ void settings_set_mod_off(const char *id, bool off) {
     if (settings_mod_off(id) || g_noff == (int)(sizeof g_off / sizeof g_off[0])) return;
     snprintf(g_off[g_noff++], sizeof g_off[0], "%s", id);
 }
+Settings g_settings;  // (code_patches.c reads the Extended memory switch: off here)
 void settings_load(void) {}
 void settings_save(void) {}
 // Online multiplayer (SMOO-Plus) (runtime/settings.c settings_online): the test's own, read as often as asked (the app's

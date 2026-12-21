@@ -20,7 +20,12 @@
 // mach_vm_allocate there fails with KERN_NO_SPACE - the app, dyld's shared cache, stacks and malloc sit lower), so the code mod's rtld slot can't sit directly below main there:
 // platform/macos.c reserves it at the highest free 16 MB-aligned place below 0xF00000000.
 #define GUEST_LO     0x7000000000ull
-#define GUEST_HI     0x7320000000ull
+// The window's end: GUEST_HI_DEFAULT, or GUEST_HI_EXTENDED with Extended memory on (HEAP_MAX below). A variable, set
+// once before the game boots (kernel_memory_layout_init) and never changed after.
+#define GUEST_HI_DEFAULT  0x7320000000ull
+#define GUEST_HI_EXTENDED 0x7450000000ull   // (the heap's 8 GB end + the same 256 MB the default leaves after it)
+extern uint64_t g_guest_hi;  // (defined by the platform file: platform/linux.c, windows.c, macos.c)
+#define GUEST_HI     g_guest_hi
 // rtld (a code mod's module list, runtime/rtld.c): the game's own rtld image, below main's slot - 16 MB, which main
 // leaves free on 1.0.0 and 1.4.1 (its image starts at MAIN_BASE). No code mod: the window is unchanged, nothing of it
 // is claimed or loaded.
@@ -58,7 +63,17 @@
 #define ALIAS_BASE   0x7100000000ull   // alias region (svcMapMemory targets)
 #define ALIAS_SIZE   0x0100000000ull
 #define HEAP_BASE    0x7240000000ull
-#define HEAP_MAX     0x00D0000000ull   // 3.25 GB
+// The most the game's heap can grow to (svcSetHeapSize). 3.25 GB, as always; with Extended memory on (settings.ini
+// extended_memory, Settings > Mods & Online; #279: HD texture packs whose code patch makes the game's root heap
+// ~6 GB) 8 GB, as the Switch emulators' 8 GB memory option the packs are made for. HEAP_MAX_DEFAULT is also the bound shaders are
+// translated with (maxwell_gmem_size): it stays the same either way, so no shader is translated or prepared again -
+// with Extended memory on, shaders reach the heap only through windows (nvn/vulkan/exec.c gwin_*), whose offsets are
+// far under it. kernel.c kernel_memory_layout_init sets these, once, before the game boots.
+#define HEAP_MAX_DEFAULT  0x00D0000000ull   // 3.25 GB
+#define HEAP_MAX_EXTENDED 0x0200000000ull   // 8 GB: HEAP_BASE + it = 0x7440000000, inside 39 bits
+extern uint64_t g_heap_max;  // (defined with g_guest_hi)
+#define HEAP_MAX     g_heap_max
+bool rt_extended_memory(void);  // Extended memory is on this run (kernel.c)
 
 // ---- loader.c
 typedef struct Module {

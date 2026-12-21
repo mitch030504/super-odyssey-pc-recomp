@@ -6,9 +6,8 @@
 //   1. ODYSSEY_DATA_ROOT (tests, scratch installs)
 //   2. dev / portable mode: the starting directory has extracted/ (a source checkout: `./build/SuperOdysseyRecomp`, the
 //      test scripts), or the executable's parent has (build/SuperOdysseyRecomp.exe started from Explorer or a shortcut)
-//   3. the folder chosen in the installer ("Install the game to", DATA_FOLDER_FILE: Windows, Linux), else
-//      macOS: ~/Library/Application Support/io.github.mitch030504.superodysseyrecompsmoo (the .app bundle itself is
-//      never written to)
+//   3. the folder chosen in the installer ("Install the game to", DATA_FOLDER_FILE: Windows, Linux, macOS), else
+//      macOS: ~/Library/Application Support/io.github.mitch030504.superodysseyrecompsmoo (the .app bundle itself is never written to)
 //      Windows: the folder of the .exe (portable, no installer); refuses to start, with a message, if not writable
 //      Linux: $XDG_DATA_HOME/super-odyssey-pc-recomp-smoo (~/.local/share/super-odyssey-pc-recomp-smoo)
 //

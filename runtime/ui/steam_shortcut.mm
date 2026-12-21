@@ -1,5 +1,6 @@
 // Linux's opt-in shortcut controls, shared by setup completion and Updates.
 #include "steam_shortcut.h"
+#include "game_page.h"
 #ifdef __linux__
 #include <atomic>
 #include <mutex>
@@ -52,6 +53,15 @@ void steam_shortcut_draw(float scale) {
     char helper[4096];
     if (!rt_resource("odysseygen/odysseygen", NULL, helper, sizeof helper)) return;
     std::string root = rt_data_root(), receipt = root + "/.steam-shortcut-undo.json";
+    if (feed_on()) {  // (the game's own page: as its rows)
+        feed_heading("Steam");
+        struct stat was;
+        bool off = busy.load();
+        if (feed_action("Add to Steam", off ? "Updating Steam shortcut..." : "", off)) shortcut_request(false, appimage, root, receipt, helper);
+        if (stat(receipt.c_str(), &was) == 0 && feed_action("Undo Steam shortcut change", "", off))
+            shortcut_request(true, appimage, root, receipt, helper);
+        return;
+    }
     ImGui::PushID("steam-shortcut");
     ImGui::Spacing();
     ImGui::SeparatorText("Steam");

@@ -27,6 +27,10 @@
 #include "../rt.h"
 
 bool input_pointer_layout(float *x, float *y);  // runtime/hle/input.c
+bool odyssey_exit_row_point(Cpu *c, uint64_t self, float *y);  // runtime/hle/odyssey_exit_row.c
+void odyssey_exit_row_pick(Cpu *c, uint64_t self);
+bool odyssey_exit_row_leave(Cpu *c, uint64_t self);
+void odyssey_exit_row_select(Cpu *c, uint64_t self, GuestFn orig);
 
 typedef struct {
     uint64_t calc_pane_trans;     // al::calcPaneTrans(sead::Vector3f *out, const al::IUseLayout *, const char *pane)
@@ -41,7 +45,7 @@ typedef struct {
 static const PointerAddrs k_v141 = {
     0x7000630b60ull, 0x700062f120ull, 0x7000630d50ull, 0x7000e846f5ull, 0x7000e75a89ull, 0x7000e846eeull, 0x7000e65417ull,
     0x70001d7290ull, 0x700046ae80ull, 0x7000ec8288ull, 0x7000ec8270ull,
-    0x700046b580ull, {0x70001d7a20ull, 0}, 0x70001c6c90ull, 0x70001ea5a0ull, 0x700070ce20ull, 0x70001d4910ull,
+    0x700046b580ull, {0x70001d7a20ull, 0x70001d7a50ull}, 0x70001c6c90ull, 0x70001ea5a0ull, 0x700070ce20ull, 0x70001d4910ull,
 };
 static const PointerAddrs k_v100 = {  // (MenuSelectParts: two nerves run exeSelect in 1.0.0)
     0x70008b2218ull, 0x70008b0b0cull, 0x70008b26acull, 0x700182b99bull, 0x700181c5bcull, 0x700182b984ull, 0x700182b9bfull,
@@ -132,15 +136,22 @@ static void menu_select(Cpu *c) {
         bool ok = n >= 1 && n <= 6 && parts && sel >= 0 && sel < n;
         for (int i = 0; ok && i < n; i++)
             ok = order[i] >= 0 && order[i] < 8 && item_point(c, *(uint64_t *)(uintptr_t)(parts + 8 * (uint64_t)order[i]), pts[i]);
+        // (Exit Game, odyssey_exit_row.c: a row after the list's last)
+        bool exit_row = ok && odyssey_exit_row_point(c, self, &pts[n][1]);
         if (ok) {
-            int want = pick((const float(*)[2])pts, n, px, py);
+            int want = pick((const float(*)[2])pts, n + exit_row, px, py);
+            if (exit_row && want == n) {
+                odyssey_exit_row_pick(c, self);
+                want = -1;
+            }
             if (g_log) {
                 static int last = -2;
                 if (want != last) LOG("[pointer] pause menu: pointer %.0f,%.0f over %d of %d (first at y %.0f, last %.0f), selected %d\n",
                                       px, py, want, n, pts[0][1], pts[n - 1][1], sel);
                 last = want;
             }
-            if (want >= 0 && want != sel) {  // as exeSelect does on a D-pad step, straight to the item
+            bool left_exit = want >= 0 && odyssey_exit_row_leave(c, self);  // (the game's index was on Options, unseen)
+            if (want >= 0 && (want != sel || left_exit)) {  // as exeSelect does on a D-pad step, straight to the item
                 uint64_t old = *(uint64_t *)(uintptr_t)(parts + 8 * (uint64_t)order[sel]);
                 uint64_t now = *(uint64_t *)(uintptr_t)(parts + 8 * (uint64_t)order[want]);
                 guest_fn(c, START_ACTION, old ? old + 0x10 : 0, STR_WAIT, 0);
@@ -150,7 +161,7 @@ static void menu_select(Cpu *c) {
             }
         }
     }
-    g_menu_select(c);
+    odyssey_exit_row_select(c, self, g_menu_select);  // (the game's exeSelect, with the Exit Game row around it)
 }
 
 // ---- CommonVerticalList (Options and its pages, the data manager, other scrolling lists): the selected index at +0x3c,
@@ -352,6 +363,7 @@ void odyssey_pointer_boot(void) {
     if ((g_confirm_data = dispatch_lookup(g_a->nrv_confirm_data))) hle_override(g_a->nrv_confirm_data, confirm_data, "menu pointer: data window");
     if ((g_confirm = dispatch_lookup(g_a->nrv_confirm))) hle_override(g_a->nrv_confirm, confirm, "menu pointer: confirm window");
     if ((g_map_wait = dispatch_lookup(g_a->nrv_map_wait))) hle_override(g_a->nrv_map_wait, map_wait, "menu mouse: map");
+    { extern void odyssey_exit_row_boot(void); odyssey_exit_row_boot(); }
     if (g_log) LOG("[pointer] menus (%s): select mode %s, pause menu %s, vertical list %s, data window %s, window %s, map %s\n",
                    loader_main_is_v141() ? "1.4.1" : "1.0.0", g_select_mode ? "hooked" : "not found", g_menu_select ? "hooked" : "not found",
                    g_vertical_list ? "hooked" : "not found", g_confirm_data ? "hooked" : "not found",

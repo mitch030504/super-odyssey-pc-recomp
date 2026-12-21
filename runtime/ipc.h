@@ -54,6 +54,8 @@ typedef struct {
 } KSession;
 
 // payload helpers
+#undef IN
+#undef OUT
 #define IN(type, off) (*(const type *)(req->data + (off)))
 #define OUT(type, off) (*(type *)(resp->data + (off)))
 static inline void resp_size(IpcResp *resp, uint32_t n) { if (n > resp->data_size) resp->data_size = n; }

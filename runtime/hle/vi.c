@@ -97,13 +97,18 @@ static void *vsync_thread(void *arg) {
         uint64_t dlast;
         if (disp_lock(next, &dp, &dlast)) {
             static double frac;  // (the period's fraction of a ns, carried)
-            static int64_t lead = -1;
-            if (lead < 0) lead = getenv("ODYSSEY_VSYNC_LOCK_MS") ? (int64_t)(atof(getenv("ODYSSEY_VSYNC_LOCK_MS")) * 1e6) : 9000000;
+            static int64_t lead_override = -2;
+            if (lead_override == -2)
+                lead_override = getenv("ODYSSEY_VSYNC_LOCK_MS") ? (int64_t)(atof(getenv("ODYSSEY_VSYNC_LOCK_MS")) * 1e6) : -1;
             frac += dp;
             uint64_t step = (uint64_t)frac;
             frac -= (double)step;
             next += step;
-            int64_t P = (int64_t)dp, e = ((int64_t)(next - dlast) - lead) % P;  // (how far past the wanted point)
+            // Proportional 55% period lead (~9.17 ms at 60 Hz, ~4.58 ms at 120 Hz, ~2.29 ms at 240 Hz)
+            // so the phase target never wraps past vblank on >= 120 Hz displays.
+            int64_t P = (int64_t)dp;
+            int64_t lead = lead_override >= 0 ? lead_override : (P * 55) / 100;
+            int64_t e = ((int64_t)(next - dlast) - lead) % P;  // (how far past the wanted point)
             if (e < 0) e += P;
             if (e > P / 2) e -= P;
             int64_t adj = -e / 8;

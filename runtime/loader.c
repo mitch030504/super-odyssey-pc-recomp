@@ -57,7 +57,18 @@ size_t rt_lz4_decompress(const uint8_t *src, size_t srclen, uint8_t *dst, size_t
         ml += 4;
         if (!off || off > (size_t)(d - dst) || ml > (size_t)(de - d)) return 0;
         uint8_t *m = d - off;
-        while (ml--) *d++ = *m++;
+        if (off >= ml) {
+            memcpy(d, m, ml);
+            d += ml;
+        } else if (off >= 8) {
+            while (ml >= 8) {
+                memcpy(d, m, 8);
+                d += 8; m += 8; ml -= 8;
+            }
+            while (ml--) *d++ = *m++;
+        } else {
+            while (ml--) *d++ = *m++;
+        }
     }
     return d - dst;
 }

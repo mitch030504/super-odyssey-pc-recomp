@@ -221,7 +221,8 @@ NVN(nvnSyncWait) {  // NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED
     static int drain = -1;
     if (drain < 0) drain = getenv("ODYSSEY_SYNC_DRAIN") ? atoi(getenv("ODYSSEY_SYNC_DRAIN")) != 0 : 0;
     NvnSync *fs = sync_of(A(0));
-    uint64_t st_t0 = st_enabled() ? plat_now_ns() : 0, st_lag_ = fs->ticket > rq_done_ticket() ? fs->ticket - rq_done_ticket() : 0;
+    uint64_t sync_t0 = plat_now_ns();
+    uint64_t st_t0 = st_enabled() ? sync_t0 : 0, st_lag_ = fs->ticket > rq_done_ticket() ? fs->ticket - rq_done_ticket() : 0;
     if (!drain && !flush && !whole && rq_enabled() && fs->ticket) rq_wait(fs->ticket);
     else rq_drain();
     // Early fences (ODYSSEY_SYNC_EARLY=1/0; on by default on Linux): once the render thread has translated the fenced
@@ -249,6 +250,7 @@ NVN(nvnSyncWait) {  // NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED
         extern uint64_t renderer_guard_fence(uint64_t mark, bool protect);
         uint64_t w = fs->write_seq, g = renderer_guard_fence(fs->gw_mark, fs->gw_ok);
         renderer_wait_seq(g > w ? g : w);  // (0: nothing written - no wait)
+        { extern _Atomic uint64_t g_gt_sync_ns; atomic_fetch_add_explicit(&g_gt_sync_ns, plat_now_ns() - sync_t0, memory_order_relaxed); }
         if (st_t0) st_sync(st_t0, plat_now_ns() - st_t0, st_lag_, c->x[30]);
         RET(0);
         return;
@@ -256,6 +258,7 @@ NVN(nvnSyncWait) {  // NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED
     if (flush) renderer_flush();
     else if (whole) renderer_sync();
     else renderer_wait_seq(sync_of(A(0))->seq);  // only the submission that holds this fence
+    { extern _Atomic uint64_t g_gt_sync_ns; atomic_fetch_add_explicit(&g_gt_sync_ns, plat_now_ns() - sync_t0, memory_order_relaxed); }
     if (st_t0) st_sync(st_t0, plat_now_ns() - st_t0, st_lag_, c->x[30]);
     RET(0);
 }
@@ -831,8 +834,8 @@ static uint64_t builder_storage_size(uint64_t b) {
 NVN(nvnTextureBuilderGetStorageSize) { RET(builder_storage_size(A(0))); }
 NVN(nvnTextureBuilderGetStorageAlignment) { RET(is_linear(A(0)) ? nvn_linear_alignment(G(uint32_t, A(0), 8)) : 512); }
 
-static NvnTexture *texture_from_builder(uint64_t b) {
-    NvnTexture *t = calloc(1, sizeof *t);
+static void texture_fill_from_builder(uint64_t b, NvnTexture *t) {
+    memset(t, 0, sizeof *t);
     t->target = G(uint32_t, b, 0xC);
     t->flags = G(uint32_t, b, 8);
     t->width = G(uint32_t, b, 0x10);
@@ -851,8 +854,6 @@ static NvnTexture *texture_from_builder(uint64_t b) {
     t->pool_size = t->pool ? t->pool->size : 0;
     builder_layout(b, &t->layout);
     if (nvn_flags_linear(t->flags)) t->stride = builder_pitch(b, &t->layout);
-    t->debug_id = next_debug_id++;
-    return t;
 }
 
 // Host textures alive (nvnTextureInitialize .. nvnTextureFinalize). Their pointer sits in the guest object's first word,
@@ -932,26 +933,36 @@ static uint64_t tex_desc_hash(const NvnTexture *t) {
 // Deck in Cap Kingdom.)
 static _Atomic uint64_t g_tex_inits;
 uint64_t nvn_texture_inits(void) { return atomic_load(&g_tex_inits); }
-static NvnTexture *tex_by_desc(NvnTexture *n) {
+static NvnTexture *tex_by_desc(const NvnTexture *n) {
     static int off = -1;  // ODYSSEY_NO_TEX_DEDUP=1 (debug): every initialization its own host texture, as before
     if (off < 0) off = getenv("ODYSSEY_NO_TEX_DEDUP") != NULL;
-    if (off) { atomic_fetch_add(&g_tex_inits, 1); n->live = 1; tex_set_add(n); return n; }
+    if (off) {
+        NvnTexture *t = malloc(sizeof *t);
+        *t = *n;
+        t->debug_id = next_debug_id++;
+        atomic_fetch_add(&g_tex_inits, 1);
+        t->live = 1;
+        tex_set_add(t);
+        return t;
+    }
     uint64_t h = tex_desc_hash(n);
     pthread_mutex_lock(&g_tex_lock);
     NvnTexture **head = &g_tex_desc[h & (TEX_DESC_BUCKETS - 1)], *t = *head;
     while (t && !(t->desc_hash == h && !memcmp(t, n, TEX_DESC_END))) t = t->desc_next;
-    if (!t) {
-        t = n;
+    bool is_new = !t;
+    if (is_new) {
+        t = malloc(sizeof *t);
+        *t = *n;
+        t->debug_id = next_debug_id++;
         t->desc_hash = h;
         t->desc_next = *head;
         *head = t;
     }
-    if (t == n || (t->live <= 0 && !t->backend)) atomic_fetch_add(&g_tex_inits, 1);  // (new, or back in use with nothing on the GPU)
+    if (is_new || (t->live <= 0 && !t->backend)) atomic_fetch_add(&g_tex_inits, 1);  // (new, or back in use with nothing on the GPU)
     t->live++;
     t->release_at = 0;
     pthread_mutex_unlock(&g_tex_lock);
-    if (t != n) free(n);
-    else tex_set_add(t);
+    if (is_new) tex_set_add(t);
     return t;
 }
 
@@ -972,23 +983,40 @@ static void tex_finalized(NvnTexture *t) {
     pthread_mutex_unlock(&g_tex_lock);
 }
 
+bool nvn_texture_is_dead(const NvnTexture *t) {
+    pthread_mutex_lock(&g_tex_lock);
+    bool dead = t && t->live <= 0;
+    pthread_mutex_unlock(&g_tex_lock);
+    return dead;
+}
+
 // Per present: GPU resources of the textures whose time came. (Released outside g_tex_lock: the renderer takes its
 // lock first and then this one, debug logging. A texture initialized again meanwhile just gets a new image.)
 static void tex_process_releases(void) {
-    NvnTexture *due[256];
+    NvnTexture *due[64];
     int n = 0;
     pthread_mutex_lock(&g_tex_lock);
     g_presents++;
+    if (!g_tex_nrelease) { pthread_mutex_unlock(&g_tex_lock); return; }
+    // Pace destruction bursts (32/frame normally, 64 when >512 queued) so a stage unload or streaming tick never
+    // floods the render queue in one frame.
+    int cap = g_tex_nrelease > 512 ? 64 : 32;
     size_t k = 0;
     for (size_t i = 0; i < g_tex_nrelease; i++) {
         NvnTexture *t = g_tex_release[i];
         if (t->live > 0 || !t->release_at) { t->queued = false; continue; }  // (initialized again)
-        if (g_presents >= t->release_at && n < 256) { due[n++] = t; t->queued = false; t->release_at = 0; continue; }
+        if (g_presents >= t->release_at && n < cap) { due[n++] = t; t->queued = false; t->release_at = 0; continue; }
         g_tex_release[k++] = t;
     }
     g_tex_nrelease = k;
     pthread_mutex_unlock(&g_tex_lock);
-    for (int i = 0; i < n; i++) backend_texture_destroyed(due[i]);
+    // Dispatch destruction onto the render thread when enabled so the game main thread never stalls on
+    // vk_render_lock() right after pushing RQ_PRESENT while the render thread is presenting / prefetching.
+    bool rq = rq_enabled();
+    for (int i = 0; i < n; i++) {
+        if (rq) rq_push(RQ_TEX_DESTROY, due[i], 0);
+        else backend_texture_destroyed(due[i]);
+    }
 }
 
 // Live textures with guest storage the renderer hasn't touched yet (textures.c vk_tex_prefetch): up to max, a scan that
@@ -1072,7 +1100,9 @@ NVN(nvnTextureInitialize) {
                 old->width, old->height, old->format, (unsigned long long)c->x[30]);
         if ((total & 4095) == 0) LOG("[nvn] %llu texture inits, %llu over live ones\n", (unsigned long long)total, (unsigned long long)reinit);
     }
-    NvnTexture *t = tex_by_desc(texture_from_builder(A(1)));
+    NvnTexture tmp;
+    texture_fill_from_builder(A(1), &tmp);
+    NvnTexture *t = tex_by_desc(&tmp);
     t->guest_obj = A(0);
     if (t->flags & 2)
         LOG("[nvn] video texture %p: %ux%u fmt %#x flags %#x target %u addr %llx stride %llu\n", t, t->width, t->height,
@@ -1565,7 +1595,9 @@ NVN(nvnQueuePresentTexture) {
             uint64_t t0 = plat_now_ns();
             kernel_block_begin();  // (the core's other threads run until the vsync: kernel.c core gates)
             v = vi_wait_vsync(target);
-            g_blocked_ns += plat_now_ns() - t0;
+            uint64_t vdt = plat_now_ns() - t0;
+            g_blocked_ns += vdt;
+            { extern _Atomic uint64_t g_gt_vsync_ns; atomic_fetch_add_explicit(&g_gt_vsync_ns, vdt, memory_order_relaxed); }
         }
         w->last_vsync = v;
     } else if (tex && rq) rq_push(RQ_FRAME, tex, plat_now_ns());

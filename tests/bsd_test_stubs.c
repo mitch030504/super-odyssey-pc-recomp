@@ -19,6 +19,7 @@ void plat_sleep_until_ns(uint64_t t) {
     nanosleep(&ts, NULL);
 }
 void plat_commit(uint64_t addr, uint64_t size) { (void)addr, (void)size; }
+void plat_thread_guest_priority(bool high) { (void)high; }
 const char *plat_symbol(uint64_t pc, uint64_t *offset) { (void)pc, *offset = 0; return NULL; }
 void plat_print_backtrace(void) {}
 
@@ -73,3 +74,6 @@ void vk_exit_now(void) { _Exit(3); }
 bool plat_alias(uint64_t dst, uint64_t src, uint64_t size) { (void)dst, (void)src, (void)size; return false; }
 bool plat_unalias(uint64_t dst, uint64_t size) { (void)dst, (void)size; return false; }
 Module *loader_rtld_module(void) { return NULL; }
+// (rt.h's window end and heap limit, the platform files' in the app; Extended memory is never turned on here)
+uint64_t g_guest_hi = GUEST_HI_DEFAULT, g_heap_max = HEAP_MAX_DEFAULT;
+bool plat_extend_guest(uint64_t lo, uint64_t hi, uint64_t new_hi) { (void)lo, (void)hi, (void)new_hi; return false; }

@@ -29,6 +29,8 @@ static struct {
     xess_context_handle_t context;
     VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mutable;
     uint32_t w, h, ow, oh;
+    int mode;
+    bool hdr;
     struct { VkImage image; VkImageView view; VmaAllocation memory; } linear, resolved;
     VkDescriptorSetLayout convert_set;
     VkPipelineLayout convert_layout;
@@ -264,12 +266,14 @@ static bool fail(const char *step, xess_result_t r) { LOG("[xess] %s failed: %d;
 bool vk_xess_dispatch(VkCommandBuffer cb, const XessFrame *f) {
     if (!vk_xess_available()) return false;
     const Fsr3Frame *v = &f->frame;
+    if (xs.context && (xs.ow != v->ow || xs.oh != v->oh || xs.mode != f->mode || xs.hdr != v->hdr || v->w > xs.w || v->h > xs.h))
+        vk_xess_release();
     if (!xs.context) {
         if (!conversion_pipeline()) return fail("colour pipeline", XESS_RESULT_ERROR_DEVICE);
         xess_result_t r = xs.create(g_vk.inst, g_vk.phys, g_vk.dev, &xs.context);
         if (r < 0) return fail("context creation", r);
         if (xs.logging) xs.logging(xs.context, XESS_LOGGING_LEVEL_WARNING, sdk_log);
-        uint32_t flags = XESS_INIT_FLAG_LDR_INPUT_COLOR;
+        uint32_t flags = v->hdr ? XESS_INIT_FLAG_ENABLE_AUTOEXPOSURE : XESS_INIT_FLAG_LDR_INPUT_COLOR;
         if (xs.build && (r = xs.build(xs.context, g_vk.pcache, true, flags)) < 0) return fail("pipeline build", r);
         static const xess_quality_settings_t qualities[] = {XESS_QUALITY_SETTING_AA, XESS_QUALITY_SETTING_AA,
             XESS_QUALITY_SETTING_QUALITY, XESS_QUALITY_SETTING_BALANCED, XESS_QUALITY_SETTING_PERFORMANCE};
@@ -280,14 +284,15 @@ bool vk_xess_dispatch(VkCommandBuffer cb, const XessFrame *f) {
         r = xs.init(xs.context, &ip);
         vk_queue_unlock();
         if (r < 0) return fail("initialisation", r);
-        if (!make_image(&xs.linear, cb, v->w, v->h) || !make_image(&xs.resolved, cb, v->ow, v->oh)) return fail("image allocation", XESS_RESULT_ERROR_DEVICE_OUT_OF_MEMORY);
-        xs.w = v->w; xs.h = v->h; xs.ow = v->ow; xs.oh = v->oh;
-        LOG("[xess] context created: %ux%u -> %ux%u, quality %u\n", v->w, v->h, v->ow, v->oh, ip.qualitySetting);
+        uint32_t mw = v->w > v->ow ? v->w : v->ow, mh = v->h > v->oh ? v->h : v->oh;
+        if (!make_image(&xs.linear, cb, mw, mh) || !make_image(&xs.resolved, cb, v->ow, v->oh)) return fail("image allocation", XESS_RESULT_ERROR_DEVICE_OUT_OF_MEMORY);
+        xs.w = mw; xs.h = mh; xs.ow = v->ow; xs.oh = v->oh; xs.mode = f->mode; xs.hdr = v->hdr;
+        LOG("[xess] context created: %ux%u (max %ux%u) -> %ux%u%s, quality %u\n", v->w, v->h, mw, mh, v->ow, v->oh,
+            v->hdr ? " (HDR)" : "", ip.qualitySetting);
     }
-    if (xs.w != v->w || xs.h != v->h || xs.ow != v->ow || xs.oh != v->oh) return false;
     convert(cb, f->color_view, xs.linear.view, v->w, v->h, false);
     xess_vk_execute_params_t p = {
-        .colorTexture = image_info(xs.linear.image, xs.linear.view, VK_FORMAT_R16G16B16A16_SFLOAT, v->w, v->h),
+        .colorTexture = image_info(xs.linear.image, xs.linear.view, VK_FORMAT_R16G16B16A16_SFLOAT, xs.w, xs.h),
         .velocityTexture = image_info(v->motion, f->motion_view, VK_FORMAT_R16G16_SFLOAT, v->w, v->h),
         .depthTexture = image_info(v->depth, f->depth_view, VK_FORMAT_D32_SFLOAT, v->w, v->h),
         .outputTexture = image_info(xs.resolved.image, xs.resolved.view, VK_FORMAT_R16G16B16A16_SFLOAT, v->ow, v->oh),

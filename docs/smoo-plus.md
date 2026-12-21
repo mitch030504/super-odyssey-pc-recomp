@@ -69,6 +69,9 @@ accept.
   reason is in the log) and the game starts without it.
 - **The network** (`runtime/services/bsd.c`, `sfdnsres.c`): the Switch's socket and DNS services on the host's sockets,
   only while the setting is on (`nn::nifm` reports no network otherwise, as a Switch without a connection).
+- **Without a server** (`runtime/hle/smoo_heap.c`, #288): the mod makes a packet of where Mario is every step and
+  never frees it while it isn't connected, which filled its 512 KB heap in about a minute of play. The runtime frees
+  those packets; its test is `make test-smoo-heap`, and `ODYSSEY_SMOO_LEAK=1` leaves the mod as it is.
 - **"Restart game"** closes the sockets, stops the mod with the game and loads it again.
 
 ## Testing
@@ -76,7 +79,7 @@ accept.
 `make test-smoo-install SMOO_ZIP=<the release's zip>` (the download is checked and unpacked from a local zip copy: a
 corrupted zip and a wrong `subsdk4` are refused, no half-installed folder, and the scan's answer with the switch on, off,
 and a copy in `mods/` winning), `make test-bsd`, `test-codemod`, `test-codemod-os`, `test-codemod-sites`,
-`test-hle-funcs`, `test-smooit`,
+`test-hle-funcs`, `test-smooit`, `test-smoo-heap`,
 `test-win-native` (Windows, or Wine), `test-mac-native` (macOS: the guest window's shared pages and aliases). Two clients
 on a local server: `tools/smoo/sync_test.sh` (checkpoint sync between them; the mod's own log comes from
 `tools/smoo/modlog.py`). Dev switches: `ODYSSEY_ONLINE=0/1` (this run's setting), `ODYSSEY_SMOO_SERVER=host:port`,

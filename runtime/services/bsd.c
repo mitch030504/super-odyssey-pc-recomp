@@ -49,6 +49,7 @@
 
 #include "../hle.h"
 #include "../ipc.h"
+#include "bsd_state.h"
 
 // ------------------------------------------------------------------ host sockets
 // The platform-specific calls sit behind the bsd_host_* wrappers at the top of the file (Winsock2's socket type is
@@ -315,6 +316,7 @@ typedef struct {
     int proto;        // the host's protocol
     bool nonblock;    // the guest's O_NONBLOCK (fcntl / FIONBIO); the host socket follows it
     bool connecting;  // a non-blocking connect is running: Poll reports POLLOUT once it ends (either way)
+    bool linked;      // a connect succeeded, or is running (bsd_offline)
     bool bound;       // Bind was called (RecvFrom on an unbound datagram socket is ENOTCONN, as Ryujinx says)
     int refs;         // fds on this socket (DuplicateSocket duplicates the descriptor, as dup(2) does)
     bool closed;      // its last fd was closed: freed by the last thread using it (sock_put)
@@ -331,11 +333,30 @@ static pthread_mutex_t bsd_lock = PTHREAD_MUTEX_INITIALIZER;
 static BsdSock *bsd_fds[BSD_MAX_FDS];
 static bool bsd_stopped;  // a reboot is stopping the guest threads: host waits give up (bsd_reboot_stop)
 
+static uint64_t bsd_connects;  // connections made so far (bsd_offline)
+
 static void lock_take(void) { pthread_mutex_lock(&bsd_lock); }
 static void lock_drop(void) { pthread_mutex_unlock(&bsd_lock); }
 
 static BsdSock *sock_at(int fd) {  // (the caller holds the lock)
     return fd >= 0 && fd < BSD_MAX_FDS ? bsd_fds[fd] : NULL;
+}
+
+bool bsd_offline(uint64_t *connects) {
+    bool linked = false;
+    lock_take();
+    for (int i = 0; i < BSD_MAX_FDS && !linked; i++) linked = bsd_fds[i] && bsd_fds[i]->linked;
+    *connects = bsd_connects;
+    lock_drop();
+    return !linked;
+}
+
+// (before the guest hears of it: what it does as connected comes after)
+static void sock_linked(BsdSock *s, bool linked) {
+    lock_take();
+    if (linked && !s->linked) bsd_connects++;
+    s->linked = linked;
+    lock_drop();
 }
 
 static void bsd_sleep_ms(int ms) {
@@ -1163,6 +1184,7 @@ static void cmd_connect(IpcReq *req, IpcResp *resp) {
     bool nonblock = sock_nonblock(s);
     if (!try_connect(s, &c, &ret, &e)) {
         if (nonblock && e == G_EINPROGRESS) {
+            sock_linked(s, true);
             char ip[32];
             LOG("[bsd] connect fd %d to %s:%u: in progress\n", fd, ip4_text(ntohl(a.sin_addr.s_addr), ip, sizeof ip),
                 (unsigned)ntohs(a.sin_port));
@@ -1174,6 +1196,7 @@ static void cmd_connect(IpcReq *req, IpcResp *resp) {
             s->connecting = false;
             lock_drop();
         }
+        sock_linked(s, false);
         char ip[32];
         LOG("[bsd] connect fd %d to %s:%u: failed (errno %d)\n", fd, ip4_text(ntohl(a.sin_addr.s_addr), ip, sizeof ip),
             (unsigned)ntohs(a.sin_port), e);
@@ -1183,6 +1206,7 @@ static void cmd_connect(IpcReq *req, IpcResp *resp) {
     lock_take();
     s->connecting = false;
     lock_drop();
+    sock_linked(s, true);
     char ip[32];
     LOG("[bsd] connect fd %d to %s:%u: ok\n", fd, ip4_text(ntohl(a.sin_addr.s_addr), ip, sizeof ip),
         (unsigned)ntohs(a.sin_port));

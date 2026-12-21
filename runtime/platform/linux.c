@@ -99,6 +99,24 @@ bool plat_reserve_guest(uint64_t lo, uint64_t hi) {
 // (Linux: one reservation from the code mod's rtld slot to the window's end, as it always was: nothing extra here)
 bool plat_reserve_guest_space(uint64_t lo, uint64_t hi) { return plat_reserve_guest(lo, hi); }
 
+// The window's end and the heap's limit (rt.h): Extended memory changes them, once, before the game boots.
+uint64_t g_guest_hi = GUEST_HI_DEFAULT, g_heap_max = HEAP_MAX_DEFAULT;
+
+// Extended memory: the pages above the window mapped as the window's own are (anonymous, readable/writable, untouched
+// pages cost nothing), right after it; the heap's part of them in huge pages as the rest of the heap (heap_huge_pages).
+bool plat_extend_guest(uint64_t lo, uint64_t hi, uint64_t new_hi) {
+    (void)lo;
+    if (new_hi <= hi) return true;
+    void *p = mmap((void *)(uintptr_t)hi, new_hi - hi, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+    if (p == MAP_FAILED) return false;
+    if (p != (void *)(uintptr_t)hi) { munmap(p, new_hi - hi); return false; }
+    const char *e = getenv("ODYSSEY_THP");
+    uint64_t b = HEAP_BASE + HEAP_MAX_EXTENDED < new_hi ? HEAP_BASE + HEAP_MAX_EXTENDED : new_hi;
+    if (!(e && !atoi(e)) && hi < b) madvise((void *)(uintptr_t)hi, b - hi, MADV_HUGEPAGE);
+    return true;
+}
+
 // Fresh zero pages over the whole window (the old ones are released at once).
 bool plat_reset_guest(uint64_t lo, uint64_t hi) {
     bool ok = mmap((void *)(uintptr_t)lo, hi - lo, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED,
@@ -185,6 +203,7 @@ void plat_thread_realtime(uint64_t period_ns) {
 }
 int plat_thread_boost_begin(void) { return 0; }  // (see platform.h)
 void plat_thread_boost_end(int old) { (void)old; }
+void plat_thread_guest_priority(bool high) { setpriority(PRIO_PROCESS, (id_t)gettid(), high ? -5 : 0); }
 
 // ---- process
 // Started from a desktop there is no terminal: stdout / stderr go to SuperOdysseyRecomp.log in the default data folder,
@@ -319,12 +338,77 @@ void plat_exec(char *const argv[]) {
 }
 
 // ---- diagnostics
-// Exported symbols only (the Makefile links with -rdynamic); frames in the generated code are left to the caller,
-// which maps them to guest functions (runtime/dispatch.c). Static runtime functions come out as the nearest guest
-// function, so backtrace lines also give the offset in the executable (addr2line -fe SuperOdysseyRecomp <offset>).
+// Our own functions by the binary's .symtab: release builds lose only their debug information (package.sh:
+// --strip-debug), so it names every function, statics too - dladdr sees only the exported ones (-rdynamic) and named a
+// static function after whichever exported one came before it. /proc/self/exe is mapped on first use (no heap: this
+// runs in the crash handler).
+static const char *self_function(uint64_t pc, uint64_t fbase, uint64_t *offset) {
+    static atomic_int state;  // 0 not tried, 1 opening, 2 mapped, 3 not available
+    static const uint8_t *file;
+    static uint64_t size;
+    int zero = 0;
+    if (atomic_load(&state) == 0 && atomic_compare_exchange_strong(&state, &zero, 1)) {
+        int st = 3, fd = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+        struct stat sb;
+        if (fd >= 0 && !fstat(fd, &sb) && sb.st_size > 64) {
+            void *p = mmap(NULL, (size_t)sb.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+            if (p != MAP_FAILED) file = p, size = (uint64_t)sb.st_size, st = 2;
+        }
+        if (fd >= 0) close(fd);
+        atomic_store(&state, st);
+    }
+    if (atomic_load(&state) != 2 || size < 64 || memcmp(file, "\x7f" "ELF\x02", 5)) return NULL;
+    uint16_t etype = *(const uint16_t *)(file + 16);
+    uint64_t off = (etype == 3) ? (pc - fbase) : pc;  // ET_DYN (PIE): offset from load base; ET_EXEC: virtual addr
+    uint64_t shoff = *(const uint64_t *)(file + 0x28), shent = *(const uint16_t *)(file + 0x3a),
+             shnum = *(const uint16_t *)(file + 0x3c);
+    if (shent < 64 || shoff > size || shnum > (size - shoff) / shent) return NULL;
+    const char *best = NULL;
+    uint64_t best_at = 0;
+    for (uint64_t i = 0; i < shnum; i++) {
+        const uint8_t *sh = file + shoff + shent * i;
+        if (*(const uint32_t *)(sh + 4) != 2) continue;  // SHT_SYMTAB
+        uint64_t symo = *(const uint64_t *)(sh + 24), syms = *(const uint64_t *)(sh + 32), link = *(const uint32_t *)(sh + 40);
+        if (link >= shnum || symo > size || syms > size - symo) continue;
+        const uint8_t *strsh = file + shoff + shent * link;
+        uint64_t stro = *(const uint64_t *)(strsh + 24), strs = *(const uint64_t *)(strsh + 32);
+        if (stro > size || strs > size - stro || !strs || file[stro + strs - 1] != 0) continue;  // require NUL-terminated .strtab
+        for (uint64_t k = 0; k + 24 <= syms; k += 24) {
+            const uint8_t *s = file + symo + k;
+            uint64_t at = *(const uint64_t *)(s + 8);
+            uint64_t ssz = *(const uint64_t *)(s + 16);
+            uint32_t nm = *(const uint32_t *)s;
+            if ((s[4] & 0xf) != 2 || !at || at > off || at <= best_at || nm >= strs) continue;  // (STT_FUNC, defined)
+            if (ssz && off - at >= ssz) continue;
+            best = (const char *)file + stro + nm;
+            best_at = at;
+        }
+    }
+    if (!best) return NULL;
+    if (offset) *offset = off - best_at;
+    return best;
+}
+
+// Frames in the generated code are left to the caller, which maps them to guest functions (runtime/dispatch.c);
+// backtrace lines also give the offset in the executable (tools/symbolize.py, addr2line -fe SuperOdysseyRecomp <offset>).
 const char *plat_symbol(uint64_t pc, uint64_t *offset) {
     Dl_info di = {0};
-    if (!dladdr((void *)(uintptr_t)pc, &di) || !di.dli_sname) return NULL;
+    if (!dladdr((void *)(uintptr_t)pc, &di)) return NULL;
+    static Dl_info self;
+    if (!self.dli_fbase) dladdr((void *)plat_symbol, &self);
+    if (di.dli_fbase && di.dli_fbase == self.dli_fbase) {
+        const char *s = self_function(pc, (uint64_t)(uintptr_t)di.dli_fbase, offset);
+        if (s) return s;
+    }
+    if (!di.dli_sname) {
+        // A library without symbol names (a graphics driver's .so is stripped): its file name and the offset in it, as
+        // Windows reports "igvk64.dll+0x5cfab2" - before 1.2.2 these were "?+0", the crash report's "the PC port's own
+        // code" (#217, #238, both inside the driver)
+        if (!di.dli_fname || !di.dli_fbase) return NULL;
+        const char *slash = strrchr(di.dli_fname, '/');
+        if (offset) *offset = pc - (uint64_t)(uintptr_t)di.dli_fbase;
+        return slash ? slash + 1 : di.dli_fname;
+    }
     if (offset) *offset = pc - (uint64_t)(uintptr_t)di.dli_saddr;
     return di.dli_sname;
 }

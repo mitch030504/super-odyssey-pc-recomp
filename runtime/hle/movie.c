@@ -235,8 +235,11 @@ static int64_t blank_seek(void *o, int64_t off, int whence) {
     return e->blank_pos = to;
 }
 static void ex_close(Extractor *e) {
+    if (!e->fmt && !e->blank_io) return;
+    kernel_ungated_begin();
     if (e->fmt) avformat_close_input(&e->fmt);
     if (e->blank_io) { av_freep(&e->blank_io->buffer); avio_context_free(&e->blank_io); }
+    kernel_ungated_end();
 }
 static bool ex_open_blank(Extractor *e) {
     ex_close(e);
@@ -287,10 +290,14 @@ static void ex_fill(Extractor *e) {
         }
         g_skip_held = held, g_skip_pressed_at = pressed_at;
     }
-    while (!e->have_pkt && !e->eof) {
-        if (av_read_frame(e->fmt, e->pkt) < 0) { e->eof = true; if (movie_dbg()) LOG("[movie] end of file\n"); break; }
-        if (e->selected & (1ull << e->pkt->stream_index)) e->have_pkt = true;
-        else av_packet_unref(e->pkt);
+    if (!e->have_pkt && !e->eof) {
+        kernel_ungated_begin();
+        while (!e->have_pkt && !e->eof) {
+            if (av_read_frame(e->fmt, e->pkt) < 0) { e->eof = true; if (movie_dbg()) LOG("[movie] end of file\n"); break; }
+            if (e->selected & (1ull << e->pkt->stream_index)) e->have_pkt = true;
+            else av_packet_unref(e->pkt);
+        }
+        kernel_ungated_end();
     }
 }
 
@@ -305,10 +312,15 @@ static void ex_set_data_source(Cpu *c) {
     // ODYSSEY_MOVIE_MISSING=<part of a name> (tests): that video acts as missing from the install (#124)
     const char *miss = getenv("ODYSSEY_MOVIE_MISSING");
     bool fake_missing = miss && *miss && rel && strstr(rel, miss);
-    if (fake_missing || avformat_open_input(&e->fmt, host, NULL, NULL) < 0 || avformat_find_stream_info(e->fmt, NULL) < 0) {
+    // Release the core gate while FFmpeg opens/probes the MP4 file so high-priority movie threads (prio 43)
+    // never lock the game main thread (prio 44) out of Core 0 for 25-35 ms on the World Map.
+    kernel_ungated_begin();
+    bool opened = !fake_missing && avformat_open_input(&e->fmt, host, NULL, NULL) >= 0 && avformat_find_stream_info(e->fmt, NULL) >= 0;
+    if (!opened) {
         // (the game's player crashes on a video it can't open, #124: a second of black instead)
         static int warned;
         if (!ex_open_blank(e)) {
+            kernel_ungated_end();
             LOG("[movie] cannot open %s\n", host);
             c->x[0] = 1;
             return;
@@ -316,6 +328,7 @@ static void ex_set_data_source(Cpu *c) {
         LOG("[movie] cannot open %s: black instead%s\n", host,
             warned++ ? "" : " (this install has none of the game's videos: delete the extracted folder and start again with your game files)");
     }
+    kernel_ungated_end();
     e->pkt = av_packet_alloc();
     e->ntracks = 0;
     // the opening at launch can always be skipped, vanilla and randomizer (with no save yet the game forces it)
@@ -567,7 +580,10 @@ static void dec_configure(Cpu *c) {
     d->ctx = avcodec_alloc_context3(codec);
     avcodec_parameters_to_context(d->ctx, p);
     d->ctx->thread_count = 4;
-    if (avcodec_open2(d->ctx, codec, NULL) < 0) { LOG("[movie] cannot open decoder\n"); c->x[0] = 1; return; }
+    kernel_ungated_begin();
+    int open_rc = avcodec_open2(d->ctx, codec, NULL);
+    kernel_ungated_end();
+    if (open_rc < 0) { LOG("[movie] cannot open decoder\n"); c->x[0] = 1; return; }
     d->frame = av_frame_alloc();
     d->pkt = av_packet_alloc();
     d->video = p->codec_type == AVMEDIA_TYPE_VIDEO;
@@ -874,6 +890,7 @@ static void dec_dtor(Cpu *c) {
     Decoder *d = self_state(c);
     if (!d) { c->x[0] = 0; return; }
     dec_stop(c);
+    kernel_ungated_begin();
     pthread_mutex_lock(&d->lock);
     if (d->ctx) avcodec_free_context(&d->ctx);
     for (int i = 0; i < NIN; i++) buf_put(d->in_mem[i], d->in_cap), d->in_mem[i] = NULL;
@@ -885,6 +902,7 @@ static void dec_dtor(Cpu *c) {
     if (d->sws) sws_freeContext(d->sws), d->sws = NULL;
     free(d->rgba), d->rgba = NULL;
     pthread_mutex_unlock(&d->lock);
+    kernel_ungated_end();
     movie_track(1, d, false);  // (d itself stays: the game's object may still point at it)
     c->x[0] = 0;
 }

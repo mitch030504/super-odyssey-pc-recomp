@@ -8,10 +8,10 @@
 #include "hle.h"
 #include "platform.h"
 
-volatile int g_fnprof;  // bit 0: profiling (below); bit 1: a core gate's preemption pending (kernel.c)
+_Alignas(64) volatile int g_fnprof;  // bit 0: profiling (below); bit 1: a core gate's preemption pending (kernel.c)
 
 #define NSLOT (1 << 18)
-static struct { _Atomic uint64_t addr; _Atomic uint64_t count; } slots[NSLOT];
+_Alignas(64) static struct { _Atomic uint64_t addr; _Atomic uint64_t count; } slots[NSLOT];
 
 // ODYSSEY_FNPROF_BT=<hex addr>[,...]: also print the host backtrace (guest functions are f_<addr>) the first time
 // each listed function is entered inside the window - who calls it

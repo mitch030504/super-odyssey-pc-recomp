@@ -146,7 +146,7 @@ cmd /c mklink /J "$(cygpath -w "$SEEDROOT/extracted")" "$(cygpath -w "$SEEDDATA/
   done ) || true
 SEEDLINE=$(grep -a "\[prep\] recorded " "$WORK/seed-recorded.log" | tail -1)
 [ -n "$SEEDLINE" ] || { echo "the seed check's pipeline pass didn't run ($WORK/seed-recorded.log)"; exit 1; }
-read -r SG SC SU <<< "$(echo "$SEEDLINE" | sed -E 's/.*recorded ([0-9]+) graphics and ([0-9]+) compute pipelines, ([0-9]+) unavailable.*/\1 \2 \3/')"
+read -r SG SC SU <<< "$(echo "$SEEDLINE" | sed -E 's/.*recorded ([0-9]+) graphics and ([0-9]+) compute pipelines[^,]*, ([0-9]+) unavailable.*/\1 \2 \3/')"  # (1.3.0+: "... pipelines on N threads, ...")
 echo "$SEEDLINE"
 if [ $((SU * 100)) -gt $(((SG + SC + SU) * 5)) ]; then
     echo "the pipeline seed is out of date: $SU of $((SG + SC + SU)) recipes can't be built by this build's setup."
@@ -176,6 +176,14 @@ TN=$(echo "$CENSUS" | sed -E 's/.*not prepared ([0-9]+).*/\1/')
 echo ok
 else
 say "3b-3c/7  skipped: no change to the shader translator, the seed or the shader lists since the last release (FULL=1 runs them)"
+fi
+
+# Discord activity: a stand-in for the Discord app's pipe answers the handshake with a plain and a long profile (up to
+# 1.3.4 a long one - an avatar decoration, a nameplate - failed without a word). Seconds; skipped while Discord runs.
+if [ -n "${GATE_141:-}" ] && [ -n "${GATE_SAVES:-}" ] && ! tasklist /FI "IMAGENAME eq Discord.exe" | grep -qi "discord.exe"; then
+    say "3e/7  Discord activity (tools/test_discord.py)"
+    python tools/test_discord.py --exe "$WORK/win/Super Odyssey PC Recomp/SuperOdysseyRecomp.exe" --data-root "$GATE_141" \
+        --save "$GATE_SAVES/cap" --sizes 380,9000 || { echo "Discord activity test failed - not releasing"; exit 1; }
 fi
 
 # Shaders that fail (1.0.3 shipped 20 its own logs showed), every kingdom's picture against the last release's, a 90 s
@@ -227,8 +235,21 @@ fi
 
 say "6/7  publishing v$VERSION"
 git push -q origin "$SHA:refs/heads/main"
-gh release create "v$VERSION" "$ZIP" "$APP" --repo "$REPO" --target "$SHA" \
+# The ARM Linux AppImage (#158) goes with it when GitHub built one: untested by us (no ARM Linux device), so it is
+# only attached, not checked - its name says aarch64, docs/linux.md says it is untested.
+ARM_APP=$(ls "$WORK"/linux-arm64-appimage/*-"$VERSION"-linux-aarch64.AppImage 2>/dev/null || true)
+gh release create "v$VERSION" "$ZIP" "$APP" ${ARM_APP:+"$ARM_APP"} --repo "$REPO" --target "$SHA" \
     --title "$VERSION" --notes-file "$NOTES"
+# The published binaries kept (release-binaries/<version>/, git-ignored; KEEP_BINARIES in release.local.sh for another
+# place): a crash report's "SuperOdysseyRecomp+offset" lines are named from exactly that release's file
+# (tools/symbolize.py <report> <binary>). The work folder is in Temp, which Windows clears.
+KEEP="${KEEP_BINARIES:-release-binaries}/$VERSION"
+if mkdir -p "$KEEP" && cp "$WORK/win/Super Odyssey PC Recomp/SuperOdysseyRecomp.exe" "$KEEP/" &&
+    python tools/symbolize.py --extract "$APP" "$KEEP/SuperOdysseyRecomp"; then
+    echo "binaries kept in $KEEP"
+else
+    echo "WARNING: the binaries weren't kept in $KEEP - copy them from $WORK by hand"
+fi
 # The macOS DMG (Apple Silicon, ad-hoc signed - no Apple developer account, so not notarized) from the same commit:
 # .github/workflows/macos-build.yml on GitHub's Mac builds it and adds it to this release (~1-2 h, in the background).
 # Not tested before publishing: there's no Mac here, and the Mac build stays experimental.

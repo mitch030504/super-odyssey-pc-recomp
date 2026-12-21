@@ -56,6 +56,8 @@ typedef struct {
     float lod_min, lod_max, lod_bias, max_aniso;
     float border[4];
     void *backend;
+    void *backend_biased;    // cached LOD-biased VkSampler (DLSS/FSR) for biased_lod_bits
+    uint32_t biased_lod_bits;
 } NvnSamplerDesc;
 
 typedef struct {

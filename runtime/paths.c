@@ -89,8 +89,10 @@ static bool g_dev;  // the data root is a source checkout (it has extracted/)
 bool rt_dev_mode(void) { return g_dev; }
 
 // Where the installer's "Install the game to" choice is kept (DATA_FOLDER_FILE): Windows next to the exe; Linux in
-// $XDG_CONFIG_HOME/super-odyssey-pc-recomp-smoo (an AppImage's own folder is read-only), so the game can sit on another
-// drive or a Steam Deck's SD card. false: not kept on this OS (macOS).
+// $XDG_CONFIG_HOME/super-odyssey-pc-recomp-smoo (an AppImage's own folder is read-only), so the game can sit on another drive
+// or a Steam Deck's SD card; macOS in the usual data folder, ~/Library/Application Support/<bundle id> (the app bundle
+// is signed and may run translocated). macOS kept none before: a folder chosen there was set up, then forgotten at the
+// next start, which ran the setup again in the usual folder (#318).
 static bool data_folder_file(char *out, size_t n) {
 #ifdef _WIN32
     return g_exe_dir[0] && (size_t)snprintf(out, n, "%s" SEP DATA_FOLDER_FILE, g_exe_dir) < n;
@@ -100,8 +102,9 @@ static bool data_folder_file(char *out, size_t n) {
     if (!home || !*home) return false;
     return (size_t)snprintf(out, n, "%s/.config/" RT_LINUX_DIR "/" DATA_FOLDER_FILE, home) < n;
 #else
-    (void)out, (void)n;
-    return false;
+    const char *home = getenv("HOME");
+    if (!home || !*home) return false;
+    return (size_t)snprintf(out, n, "%s/Library/Application Support/" RT_BUNDLE_ID "/" DATA_FOLDER_FILE, home) < n;
 #endif
 }
 static void read_data_folder(char *named, size_t n) {
@@ -127,8 +130,11 @@ bool rt_launcher_data_root(char *root, size_t n) {
     else if (xdg && *xdg == '/') snprintf(root, n, "%s/" RT_LINUX_DIR, xdg);
     else snprintf(root, n, "%s/.local/share/" RT_LINUX_DIR, home && *home ? home : "/tmp");
 #else
+    // (the chosen folder only while it is there: an external drive not plugged in leaves the usual folder, rather than
+    // an empty folder made under /Volumes)
     const char *home = getenv("HOME");
-    snprintf(root, n, "%s/Library/Application Support/" RT_BUNDLE_ID, home && *home ? home : "/tmp");
+    if (named[0] && is_dir(named)) snprintf(root, n, "%s", named);
+    else snprintf(root, n, "%s/Library/Application Support/" RT_BUNDLE_ID, home && *home ? home : "/tmp");
 #endif
     // Started by RecompLauncher (its recomplauncher.json): everything in the data folder it gives
     // (RECOMPLAUNCHER_DATA, <install>/recompdata), so the launcher moves, backs up and removes it with the game - unless
@@ -231,7 +237,7 @@ bool rt_resource(const char *name, const char *dev_rel, char *out, size_t n) {
 // ---- game files
 // What the setup (runtime/ui/launcher.mm) creates in extracted/, plus what older versions' extraction and manual
 // extractions left there (never read at run time).
-static const char *const GAME_FILES[] = {"exefs", "romfs", "romfs.bin", GAMELIB_NAME, GAMELIB_NAME ".id", ".gamebuild",
+static const char *const GAME_FILES[] = {"exefs", "romfs", "romfs.bin", "manual", GAMELIB_NAME, GAMELIB_NAME ".id", ".gamebuild",
                                          ".gamecache", ".gamecache.new",  // (gamebuild.c: compiled files kept between builds)
                                          ".extract", "extract.log", "xci_secure", "nso_raw", "update_pfs", ".DS_Store"};
 

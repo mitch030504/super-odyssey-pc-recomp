@@ -157,7 +157,8 @@ static void application_functions(Service *s, IpcReq *req, IpcResp *resp) {
     case 20: OUT(uint64_t, 0) = 0; resp_size(resp, 8); break;  // EnsureSaveData
     case 21: {  // GetDesiredLanguage: the game's text language (settings: runtime/settings.c, "language")
         char lang[8] = {0};
-        snprintf(lang, sizeof lang, "%s", settings_language());
+        extern const char *odyssey_system_language(void);  // (hle/odyssey_language.c)
+        snprintf(lang, sizeof lang, "%s", odyssey_system_language());
         memcpy(resp->data, lang, 8);
         resp_size(resp, 8);
         break;

@@ -10,6 +10,8 @@ void vk_dlss_probe_device(const VkExtensionProperties *have, uint32_t available,
 void vk_dlss_probe_run(void);
 bool vk_temporal_enabled(void);
 double vk_temporal_scale(void);
+void vk_temporal_render_size(double vw, double vh, double scale, double *rw, double *rh);
+bool vk_temporal_active_info(uint32_t *in_w, uint32_t *in_h, uint32_t *out_w, uint32_t *out_h);
 void vk_dlss_queue_camera(const DlssCamera *camera);
 void vk_dlss_set_camera(const DlssCamera *camera);
 void vk_dlss_capture_depth(const TexBackend *depth, uint64_t frame);

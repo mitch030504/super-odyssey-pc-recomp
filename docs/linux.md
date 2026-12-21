@@ -7,7 +7,7 @@ The Linux version is an AppImage: one file that runs on SteamOS and on desktop d
 Ubuntu 22.04, Debian 12, Fedora 36, Arch, SteamOS, ...). It's built with `make appimage` (`tools/linux/appimage.sh`,
 in Ubuntu 22.04 containers).
 
-You need a Vulkan 1.3 driver (Mesa RADV / ANV / NVK, or NVIDIA's), a 64-bit x86 CPU (AVX2, 2013 or newer, recommended; older ones work, slower), about 12 GB of free
+You need a Vulkan 1.3 driver (1.2 is experimental; Mesa RADV / ANV / NVK, or NVIDIA's), a 64-bit x86 CPU (AVX2, 2013 or newer, recommended; older ones work, slower), about 12 GB of free
 space, and the extracted **`exefs`** and **`romfs`** folders of your own copy of Super Mario Odyssey (version 1.0.0, or
 1.4.1 with the update already applied).
 
@@ -22,6 +22,13 @@ shader, once.
 
 If the AppImage won't start with a FUSE error, install your distribution's `fuse3` package, or run it with
 `APPIMAGE_EXTRACT_AND_RUN=1`.
+
+**ARM (aarch64) Linux**: releases also have a `...-linux-aarch64.AppImage`, built the same way by GitHub. We have no
+ARM Linux device, so it is untested by us: please report what works and what doesn't (#158).
+
+**Frame generation** (DLSS and FSR 3 frame generation) is Windows-only: both come as Windows libraries. On Linux an
+outside Vulkan layer can add generated frames, for example `lsfg-vk` (it uses Lossless Scaling's files, so it needs
+that program). It works best when the game already runs near 60 FPS (#277).
 
 ## Steam Deck
 

@@ -24,6 +24,13 @@
 #include "nxcrypto.h"
 #include "rt.h"
 
+#ifndef __APPLE__
+#define NXPKG_HAVE_ZSTD 1
+#include <zstd.h>
+#else
+#define NXPKG_HAVE_ZSTD 0
+#endif
+
 #define BASE_TITLE 0x0100000000010000ull
 #define UPDATE_TITLE 0x0100000000010800ull
 #define CHUNK (8u << 20)
@@ -55,6 +62,26 @@ static bool mkdir_w(const char *path) {
     wchar_t w[1100];
     if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1100)) return false;
     return CreateDirectoryW(w, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+}
+static void remove_w(const char *path) {
+    wchar_t w[1100];
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, w, 1100)) DeleteFileW(w);
+}
+static Fh open_temp_file(void) {
+    wchar_t path[MAX_PATH];
+    if (GetTempFileNameW(L".", L"ncz", 0, path)) {
+        Fh h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+        if (h != FH_NONE) return h;
+        DeleteFileW(path);
+    }
+    wchar_t dir[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    if (!n || n >= MAX_PATH || !GetTempFileNameW(dir, L"ncz", 0, path)) return FH_NONE;
+    Fh h = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                       FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (h == FH_NONE) DeleteFileW(path);
+    return h;
 }
 static bool read_at(HANDLE h, uint64_t off, void *dst, size_t n) {
     uint8_t *d = dst;
@@ -91,6 +118,17 @@ static Fh open_w(const char *path, bool write) {
     return open(path, write ? O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC : O_RDONLY | O_CLOEXEC, 0644);
 }
 static bool mkdir_w(const char *path) { return mkdir(path, 0755) == 0 || errno == EEXIST; }
+static void remove_w(const char *path) { unlink(path); }
+static Fh open_temp_file(void) {
+    char path[256] = "./.sopr_ncz_XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) {
+        snprintf(path, sizeof path, "/tmp/sopr_ncz_XXXXXX");
+        fd = mkstemp(path);
+    }
+    if (fd >= 0) unlink(path);
+    return fd;
+}
 static bool read_at(Fh h, uint64_t off, void *dst, size_t n) {
     uint8_t *d = dst;
     while (n) {
@@ -211,16 +249,47 @@ static void keys_free(Keys *ks) {
 // ------------------------------------------------------------------ the package
 typedef struct { char name[256]; uint64_t off, size; } Entry;
 
+typedef struct { uint64_t offset, size, crypto_type; } NczSect;
+
+typedef struct {
+    NczSect *sects;
+    uint64_t nsects;
+    uint64_t stream_off, stream_end;  // [stream_off, stream_end) in NxPkg::f
+    bool is_block;                    // NCZBLOCK random-access vs solid Zstd stream
+    uint32_t block_size, num_blocks;
+    uint64_t decomp_size;
+    uint32_t *blk_sizes;
+    uint64_t *blk_offs;
+    uint8_t *blk_buf;
+    uint8_t *comp_buf;
+    size_t comp_cap;
+    uint32_t blk_cached;
+    Fh tmp;                           // solid Zstd stream decompressed lazily into auto-deleted temp file
+    uint64_t tmp_size;
+} NczState;
+
+#define MAX_MANUALS 4
+typedef struct {
+    uint64_t off, comp_size, uncomp_size;
+    uint8_t hdr[0xC00];               // decrypted NCA header
+    uint8_t ctr_key[16];              // decrypted section key
+    bool is_ncz;
+    NczState *ncz;
+} Nca;
+
 struct NxPkg {
     Fh f;
     uint64_t size;
     Keys keys;
     Entry *e;
     int ne;
-    uint64_t nca_off, nca_size;   // the base Program NCA in the package
-    uint8_t hdr[0xC00];           // its header, decrypted
-    uint8_t ctr_key[16];          // its section key
-    bool is_update;               // the update's Program NCA (its RomFS a BKTR patch over the base game's)
+    Nca prog;                         // base or update Program NCA
+    // Manual-type NCAs (#157). A game has two: the legal notices and the Action Guide (HtmlDocument), in any order;
+    // the guide is told by what's in it (manual_guide). An update's guide is a patch over the base game's: not used.
+    Nca manual[MAX_MANUALS];
+    int nmanual;
+    int guide;                        // 0: not looked for yet, n: manual[n - 1], -1: none
+    bool is_update;                   // the update's Program NCA (its RomFS a BKTR patch over the base game's)
 };
 
 // A PFS0 (stride 24) or HFS0 (stride 64) table at off, bounded by bound bytes: its files, absolute offsets.
@@ -255,15 +324,238 @@ static bool ends_with(const char *s, const char *suf) {
 }
 
 // The NCA header at off (size bytes), decrypted into hdr. false: not an NCA3 these keys open.
-static bool nca_header(NxPkg *p, uint64_t off, uint64_t size, uint8_t hdr[0xC00]) {
+// For .ncz (is_ncz == true), hdr's stored size is the uncompressed NCA size (>= 0x4000), while `size` is the compressed file size.
+static bool nca_header(NxPkg *p, uint64_t off, uint64_t size, bool is_ncz, uint8_t hdr[0xC00]) {
     const Key *hk = key_get(&p->keys, "header_key", 32);
-    if (!hk || size < 0xC00 || !read_at(p->f, off, hdr, 0xC00) || !xts_decrypt(hk->v, hdr, 0xC00)) return false;
-    if (memcmp(hdr + 0x200, "NCA3", 4) || le64(hdr + 0x208) != size) return false;
+    if (!hk || size < (is_ncz ? 0x4010u : 0xC00u) || !read_at(p->f, off, hdr, 0xC00) || !xts_decrypt(hk->v, hdr, 0xC00))
+        return false;
+    if (memcmp(hdr + 0x200, "NCA3", 4)) return false;
+    uint64_t uncomp = le64(hdr + 0x208);
+    if (is_ncz ? (uncomp < 0x4000) : (uncomp != size)) return false;
     for (int i = 0; i < 4; i++) {
         uint64_t s = (uint64_t)le32(hdr + 0x240 + i * 16) * 0x200, en = (uint64_t)le32(hdr + 0x244 + i * 16) * 0x200;
-        if (!(s == 0 && en == 0) && !(0xC00 <= s && s < en && en <= size)) return false;
+        if (!(s == 0 && en == 0) && !(0xC00 <= s && s < en && en <= uncomp)) return false;
     }
     return true;
+}
+
+static void ncz_free(NczState *z) {
+    if (!z) return;
+    if (z->tmp != FH_NONE) fh_close(z->tmp);
+    free(z->sects);
+    free(z->blk_sizes);
+    free(z->blk_offs);
+    free(z->blk_buf);
+    free(z->comp_buf);
+    free(z);
+}
+
+static bool ncz_init(NxPkg *p, Nca *nca, char *why, size_t why_size) {
+#if !NXPKG_HAVE_ZSTD
+    (void)p; (void)nca;
+    if (why && why_size) snprintf(why, why_size, "Compressed NSZ / XCZ files aren't supported on this OS yet.");
+    return false;  // (not FAIL: its label is in the other branch - the Mac build didn't compile, 1.3.2)
+#else
+    NczState *z = calloc(1, sizeof *z);
+    if (!z) FAIL("Out of memory.");
+    z->tmp = FH_NONE;
+    z->blk_cached = UINT32_MAX;
+    uint8_t sh[16];
+    if (nca->comp_size < 0x4010 || !read_at(p->f, nca->off + 0x4000, sh, 16) || memcmp(sh, "NCZSECTN", 8))
+        FAIL("The compressed NCZ section header is missing or damaged.");
+    uint64_t nsects = le64(sh + 8);
+    if (!nsects || nsects > 65536 || 0x4010 + nsects * 64 > nca->comp_size)
+        FAIL("The compressed NCZ section table is damaged.");
+    z->sects = calloc(nsects, sizeof *z->sects);
+    uint8_t *raw = malloc((size_t)(nsects * 64));
+    bool ok = z->sects && raw && read_at(p->f, nca->off + 0x4010, raw, (size_t)(nsects * 64));
+    for (uint64_t i = 0; ok && i < nsects; i++) {
+        const uint8_t *r = raw + i * 64;
+        z->sects[i].offset = le64(r);
+        z->sects[i].size = le64(r + 8);
+        z->sects[i].crypto_type = le64(r + 16);
+    }
+    free(raw);
+    if (!ok) FAIL("The compressed NCZ section table couldn't be read.");
+    z->nsects = nsects;
+    z->stream_off = nca->off + 0x4010 + nsects * 64;
+    z->stream_end = nca->off + nca->comp_size;
+    if (z->stream_end < z->stream_off + 4) FAIL("The compressed NCZ stream is truncated.");
+    uint8_t bh[24] = {0};
+    size_t peek = (size_t)(z->stream_end - z->stream_off < sizeof bh ? z->stream_end - z->stream_off : sizeof bh);
+    if (!read_at(p->f, z->stream_off, bh, peek)) FAIL("The compressed NCZ stream couldn't be read.");
+    if (peek >= 24 && !memcmp(bh, "NCZBLOCK", 8)) {
+        uint8_t ver = bh[8], type = bh[9], exp = bh[11];
+        uint32_t nb = le32(bh + 12);
+        uint64_t dsz = le64(bh + 16);
+        if (ver != 2 || type != 1 || exp < 14 || exp > 26 || !nb || nb > (1u << 22))
+            FAIL("Unsupported NCZBLOCK layout.");
+        uint32_t bs = 1u << exp;
+        if (!dsz || dsz > nca->uncomp_size - 0x4000 || (dsz + bs - 1) / bs != nb)
+            FAIL("The NCZBLOCK header sizes are inconsistent.");
+        uint64_t hdr_end = z->stream_off + 24 + (uint64_t)nb * 4;
+        if (hdr_end > z->stream_end) FAIL("The NCZBLOCK table is truncated.");
+        z->blk_sizes = malloc((size_t)nb * sizeof *z->blk_sizes);
+        z->blk_offs = malloc((size_t)nb * sizeof *z->blk_offs);
+        z->blk_buf = malloc(bs);
+        uint8_t *bs_raw = malloc((size_t)nb * 4);
+        if (!z->blk_sizes || !z->blk_offs || !z->blk_buf || !bs_raw || !read_at(p->f, z->stream_off + 24, bs_raw, (size_t)nb * 4)) {
+            free(bs_raw);
+            FAIL("The NCZBLOCK table couldn't be read.");
+        }
+        uint64_t cur = hdr_end;
+        for (uint32_t b = 0; b < nb; b++) {
+            uint32_t clen = le32(bs_raw + b * 4);
+            uint64_t ulen = (b + 1 < nb) ? bs : (dsz - (uint64_t)b * bs);
+            if (!clen || clen > ulen || cur + clen > z->stream_end) {
+                free(bs_raw);
+                FAIL("The NCZBLOCK stream is damaged or truncated.");
+            }
+            z->blk_sizes[b] = clen;
+            z->blk_offs[b] = cur;
+            cur += clen;
+        }
+        free(bs_raw);
+        z->is_block = true;
+        z->block_size = bs;
+        z->num_blocks = nb;
+        z->decomp_size = dsz;
+        LOG("[nxpkg] NCZBLOCK: %u blocks x %u KB (%llu MB uncompressed)\n", nb, bs >> 10, (unsigned long long)(dsz >> 20));
+    } else {
+        if (le32(bh) != 0xFD2FB528u) FAIL("Unsupported NCZ compression stream (expected Zstandard).");
+        z->is_block = false;
+        LOG("[nxpkg] NCZ solid Zstandard stream (%llu MB compressed -> %llu MB uncompressed)\n",
+            (unsigned long long)((z->stream_end - z->stream_off) >> 20), (unsigned long long)((nca->uncomp_size - 0x4000) >> 20));
+    }
+    nca->ncz = z;
+    return true;
+fail:
+    ncz_free(z);
+    return false;
+#endif
+}
+
+#if NXPKG_HAVE_ZSTD
+static bool ncz_ensure_solid(NxPkg *p, Nca *nca) {
+    NczState *z = nca->ncz;
+    if (z->tmp != FH_NONE) return true;
+    Fh tmp = open_temp_file();
+    if (tmp == FH_NONE) { LOG("[nxpkg] NCZ: couldn't create temporary decompression file\n"); return false; }
+    ZSTD_DStream *ds = ZSTD_createDStream();
+    size_t in_sz = ZSTD_DStreamInSize(), out_sz = ZSTD_DStreamOutSize();
+    if (out_sz < (1u << 20)) out_sz = 1u << 20;
+    uint8_t *in_buf = malloc(in_sz), *out_buf = malloc(out_sz);
+    bool ok = ds && in_buf && out_buf;
+    if (ok) ZSTD_initDStream(ds);
+    uint64_t pos = z->stream_off, total_out = 0, expect = nca->uncomp_size - 0x4000;
+    bool stream_done = false;
+    while (ok && !stream_done && pos < z->stream_end) {
+        size_t chunk = (size_t)(z->stream_end - pos < in_sz ? z->stream_end - pos : in_sz);
+        if (!read_at(p->f, pos, in_buf, chunk)) { ok = false; break; }
+        pos += chunk;
+        ZSTD_inBuffer zin = {in_buf, chunk, 0};
+        while (zin.pos < zin.size) {
+            ZSTD_outBuffer zout = {out_buf, out_sz, 0};
+            size_t r = ZSTD_decompressStream(ds, &zout, &zin);
+            if (ZSTD_isError(r)) {
+                LOG("[nxpkg] NCZ: Zstd decompression failed: %s\n", ZSTD_getErrorName(r));
+                ok = false;
+                break;
+            }
+            if (zout.pos) {
+                if (!write_all(tmp, out_buf, zout.pos)) { ok = false; break; }
+                total_out += zout.pos;
+            }
+            if (r == 0 && total_out >= expect) { stream_done = true; break; }
+        }
+    }
+    free(in_buf);
+    free(out_buf);
+    if (ds) ZSTD_freeDStream(ds);
+    if (!ok || !total_out) {
+        fh_close(tmp);
+        return false;
+    }
+    z->tmp = tmp;
+    z->tmp_size = total_out;
+    LOG("[nxpkg] NCZ: decompressed %llu MB to temporary file\n", (unsigned long long)(total_out >> 20));
+    return true;
+}
+
+static bool ncz_read_stream(NxPkg *p, Nca *nca, uint64_t spos, uint8_t *dst, size_t n) {
+    NczState *z = nca->ncz;
+    if (!z) return false;
+    if (!z->is_block) {
+        if (!ncz_ensure_solid(p, nca)) return false;
+        if (spos + n > z->tmp_size) return false;
+        return read_at(z->tmp, spos, dst, n);
+    }
+    while (n) {
+        uint32_t b = (uint32_t)(spos / z->block_size);
+        size_t boff = (size_t)(spos % z->block_size);
+        if (b >= z->num_blocks) return false;
+        size_t ulen = (b + 1 < z->num_blocks) ? z->block_size : (size_t)(z->decomp_size - (uint64_t)b * z->block_size);
+        if (boff >= ulen) return false;
+        if (z->blk_cached != b) {
+            uint32_t clen = z->blk_sizes[b];
+            if (clen == ulen) {
+                if (!read_at(p->f, z->blk_offs[b], z->blk_buf, ulen)) return false;
+            } else {
+                if (clen > z->comp_cap) {
+                    uint8_t *grown = realloc(z->comp_buf, clen);
+                    if (!grown) return false;
+                    z->comp_buf = grown;
+                    z->comp_cap = clen;
+                }
+                if (!read_at(p->f, z->blk_offs[b], z->comp_buf, clen)) return false;
+                size_t r = ZSTD_decompress(z->blk_buf, ulen, z->comp_buf, clen);
+                if (ZSTD_isError(r) || r != ulen) return false;
+            }
+            z->blk_cached = b;
+        }
+        size_t take = ulen - boff < n ? ulen - boff : n;
+        memcpy(dst, z->blk_buf + boff, take);
+        spos += take;
+        dst += take;
+        n -= take;
+    }
+    return true;
+}
+#endif
+
+static bool nca_read_raw(NxPkg *p, Nca *nca, uint64_t abs, uint8_t *dst, size_t n) {
+    if (!nca->is_ncz) return read_at(p->f, nca->off + abs, dst, n);
+#if !NXPKG_HAVE_ZSTD
+    (void)p; (void)abs; (void)dst; (void)n;
+    return false;
+#else
+    if (abs < 0x4000) {
+        size_t head = (0x4000 - abs < n) ? (size_t)(0x4000 - abs) : n;
+        if (!read_at(p->f, nca->off + abs, dst, head)) return false;
+        abs += head;
+        dst += head;
+        n -= head;
+    }
+    return !n || ncz_read_stream(p, nca, abs - 0x4000, dst, n);
+#endif
+}
+
+// In an .ncz, NCZSECTN ranges with crypto_type 3 (AES-CTR) or 4 (BKTR AES-CTR) were decrypted to plaintext before Zstd
+// compression. Returns true if the start of [abs, abs + *len) is already plaintext, clamping *len to the uniform run.
+static bool ncz_range_is_decrypted(const Nca *nca, uint64_t abs, size_t *len) {
+    if (!nca->is_ncz || !nca->ncz) return false;
+    const NczState *z = nca->ncz;
+    uint64_t next_start = UINT64_MAX;
+    for (uint64_t i = 0; i < z->nsects; i++) {
+        uint64_t s = z->sects[i].offset, e = s + z->sects[i].size;
+        if (abs >= s && abs < e) {
+            if (e - abs < *len) *len = (size_t)(e - abs);
+            return z->sects[i].crypto_type == 3 || z->sects[i].crypto_type == 4;
+        }
+        if (s > abs && s < next_start) next_start = s;
+    }
+    if (next_start != UINT64_MAX && next_start - abs < *len) *len = (size_t)(next_start - abs);
+    return false;
 }
 
 // The common ticket's title key for rights id rid (encrypted), from the package's .tik files.
@@ -287,6 +579,37 @@ static bool ticket_key(NxPkg *p, const uint8_t rid[16], uint8_t key[16]) {
     return false;
 }
 
+static bool nca_decrypt_key(NxPkg *p, Nca *nca, char *why, size_t why_size) {
+    int gen = (nca->hdr[0x206] > nca->hdr[0x220] ? nca->hdr[0x206] : nca->hdr[0x220]) - 1;
+    if (gen < 0) gen = 0;
+    char name[48];
+    static const uint8_t zero[16];
+    const uint8_t *rid = nca->hdr + 0x230;
+    if (memcmp(rid, zero, 16)) {
+        uint8_t enc[16];
+        if (!ticket_key(p, rid, enc)) FAIL("The NSP/NSZ has no common ticket for the game, so it can't be decrypted. Dump it again.");
+        snprintf(name, sizeof name, "titlekek_%02x", gen);
+        const Key *k = key_get(&p->keys, name, 16);
+        if (!k) FAIL("prod.keys has no %s: dump the keys from your console again (current firmware).", name);
+        bool ok = ecb_once(k->v, false, enc, nca->ctr_key, 16);
+        nx_wipe(enc, sizeof enc);
+        if (!ok) FAIL("The title key couldn't be decrypted.");
+    } else {
+        if (nca->hdr[0x207] != 0) FAIL("Unsupported key area in the game file.");
+        snprintf(name, sizeof name, "key_area_key_application_%02x", gen);
+        const Key *k = key_get(&p->keys, name, 16);
+        if (!k) FAIL("prod.keys has no %s: dump the keys from your console again (current firmware).", name);
+        uint8_t area[64];
+        bool ok = ecb_once(k->v, false, nca->hdr + 0x300, area, 64);
+        memcpy(nca->ctr_key, area + 32, 16);
+        nx_wipe(area, sizeof area);
+        if (!ok) FAIL("The game file's key area couldn't be decrypted.");
+    }
+    return true;
+fail:
+    return false;
+}
+
 // update: the update's Program NCA (a BKTR section patching the base game's RomFS), else the base game's
 static NxPkg *open_pkg(const char *package, const char *keys, bool update, char *why, size_t why_size) {
     NxPkg *p = calloc(1, sizeof *p);
@@ -301,25 +624,26 @@ static NxPkg *open_pkg(const char *package, const char *keys, bool update, char 
     uint8_t m[4];
     if (!read_at(p->f, 0, m, 4)) FAIL("The game file couldn't be read.");
     if (!memcmp(m, "PFS0", 4)) {
-        if (!partition(p, 0, p->size, false, &p->e, &p->ne)) FAIL("The NSP is damaged or incomplete.");
+        if (!partition(p, 0, p->size, false, &p->e, &p->ne)) FAIL("The NSP / NSZ is damaged or incomplete.");
     } else {
         uint8_t h[0x38];
         if (p->size < 0x138 || !read_at(p->f, 0x100, h, sizeof h) || memcmp(h, "HEAD", 4))
-            FAIL("That file is neither an NSP nor an XCI. (Compressed NSZ / XCZ files: decompress them first.)");
+            FAIL("That file is not a valid NSP, XCI, NSZ, or XCZ package.");
         uint64_t root = le64(h + 0x30);
         Entry *parts = NULL;
         int np = 0;
-        if (root >= p->size || !partition(p, root, p->size - root, true, &parts, &np)) FAIL("The XCI is damaged or incomplete.");
+        if (root >= p->size || !partition(p, root, p->size - root, true, &parts, &np)) FAIL("The XCI / XCZ is damaged or incomplete.");
         for (int i = 0; i < np && !p->e; i++)
             if (!strcmp(parts[i].name, "secure") && !partition(p, parts[i].off, parts[i].size, true, &p->e, &p->ne)) break;
         free(parts);
-        if (!p->e) FAIL("The XCI has no readable secure partition.");
+        if (!p->e) FAIL("The XCI / XCZ has no readable secure partition.");
     }
     int programs = 0;
     for (int i = 0; i < p->ne; i++) {
-        if (!ends_with(p->e[i].name, ".nca")) continue;
+        bool is_ncz = ends_with(p->e[i].name, ".ncz");
+        if (!is_ncz && !ends_with(p->e[i].name, ".nca")) continue;
         uint8_t hdr[0xC00];
-        if (!nca_header(p, p->e[i].off, p->e[i].size, hdr)) {
+        if (!nca_header(p, p->e[i].off, p->e[i].size, is_ncz, hdr)) {
             if (ends_with(p->e[i].name, ".cnmt.nca") || p->e[i].size < (1u << 20)) continue;
             FAIL("The game file couldn't be decrypted with that prod.keys. Use keys dumped from your console with "
                  "current firmware, and a game file that isn't damaged.");
@@ -330,6 +654,17 @@ static NxPkg *open_pkg(const char *package, const char *keys, bool update, char 
         for (int s = 0; s < 4; s++) bktr |= hdr[0x400 + s * 0x200 + 4] == 4;
         if (type == 1 && title == UPDATE_TITLE) found_update = true;
         if (title != BASE_TITLE && title != UPDATE_TITLE) found_other = true;
+        // A Manual NCA (type 3: the Action Guide or the legal notices, #157)
+        if (type == 3 && (title == BASE_TITLE || title == UPDATE_TITLE)) {
+            if (p->nmanual == MAX_MANUALS) continue;
+            Nca *m = &p->manual[p->nmanual++];
+            m->off = p->e[i].off;
+            m->comp_size = p->e[i].size;
+            m->uncomp_size = le64(hdr + 0x208);
+            m->is_ncz = is_ncz;
+            memcpy(m->hdr, hdr, sizeof hdr);
+            continue;
+        }
         if (type != 0 || title != BASE_TITLE) continue;
         if (bktr != update) {
             if (bktr) found_update = true;
@@ -337,44 +672,32 @@ static NxPkg *open_pkg(const char *package, const char *keys, bool update, char 
             continue;
         }
         programs++;
-        p->nca_off = p->e[i].off, p->nca_size = p->e[i].size;
-        memcpy(p->hdr, hdr, sizeof hdr);
+        p->prog.off = p->e[i].off;
+        p->prog.comp_size = p->e[i].size;
+        p->prog.uncomp_size = le64(hdr + 0x208);
+        p->prog.is_ncz = is_ncz;
+        memcpy(p->prog.hdr, hdr, sizeof hdr);
     }
     if (!update && found_update && !programs) FAIL("That's an update. Choose the base game (version 1.0.0) here.");
     if (update && found_base && !programs) FAIL("That's the base game. Choose the update (version 1.4.1) here.");
     if (programs != 1)
         FAIL(found_other ? "That isn't Super Mario Odyssey (or it's a package with several games or DLC)."
                          : update ? "No update found in that file." : "No base game found in that file.");
-    {
-        int gen = (p->hdr[0x206] > p->hdr[0x220] ? p->hdr[0x206] : p->hdr[0x220]) - 1;
-        if (gen < 0) gen = 0;
-        char name[48];
-        static const uint8_t zero[16];
-        const uint8_t *rid = p->hdr + 0x230;
-        if (memcmp(rid, zero, 16)) {
-            uint8_t enc[16];
-            if (!ticket_key(p, rid, enc)) FAIL("The NSP has no common ticket for the game, so it can't be decrypted. Dump it again.");
-            snprintf(name, sizeof name, "titlekek_%02x", gen);
-            const Key *k = key_get(&p->keys, name, 16);
-            if (!k) FAIL("prod.keys has no %s: dump the keys from your console again (current firmware).", name);
-            bool ok = ecb_once(k->v, false, enc, p->ctr_key, 16);
-            nx_wipe(enc, sizeof enc);
-            if (!ok) FAIL("The title key couldn't be decrypted.");
-        } else {
-            if (p->hdr[0x207] != 0) FAIL("Unsupported key area in the game file.");
-            snprintf(name, sizeof name, "key_area_key_application_%02x", gen);
-            const Key *k = key_get(&p->keys, name, 16);
-            if (!k) FAIL("prod.keys has no %s: dump the keys from your console again (current firmware).", name);
-            uint8_t area[64];
-            bool ok = ecb_once(k->v, false, p->hdr + 0x300, area, 64);
-            memcpy(p->ctr_key, area + 32, 16);
-            nx_wipe(area, sizeof area);
-            if (!ok) FAIL("The game file's key area couldn't be decrypted.");
-        }
+    if (!nca_decrypt_key(p, &p->prog, why, why_size)) goto fail;
+    if (p->prog.is_ncz && !ncz_init(p, &p->prog, why, why_size)) goto fail;
+    for (int i = 0; i < p->nmanual;) {
+        char mwhy[256] = "";
+        Nca *m = &p->manual[i];
+        if (nca_decrypt_key(p, m, mwhy, sizeof mwhy) && (!m->is_ncz || ncz_init(p, m, mwhy, sizeof mwhy))) { i++; continue; }
+        LOG("[nxpkg] manual NCA skipped: %s\n", mwhy[0] ? mwhy : "failed");
+        ncz_free(m->ncz);
+        p->nmanual--;
+        memmove(m, m + 1, (size_t)(p->nmanual - i) * sizeof *m);
+        memset(&p->manual[p->nmanual], 0, sizeof *m);
     }
     p->is_update = update;
-    LOG("[nxpkg] %s: %d files, %s Program NCA %llu MB\n", package, p->ne, update ? "update" : "base",
-        (unsigned long long)(p->nca_size >> 20));
+    LOG("[nxpkg] %s: %d files, %s Program %s %llu MB (+ %d manual)\n", package, p->ne, update ? "update" : "base",
+        p->prog.is_ncz ? "NCZ" : "NCA", (unsigned long long)(p->prog.uncomp_size >> 20), p->nmanual);
     return p;
 fail:
     LOG("[nxpkg] %s: %s\n", package, why ? why : "failed");
@@ -391,6 +714,8 @@ NxPkg *nxpkg_open_update(const char *package, const char *keys, char *why, size_
 
 void nxpkg_close(NxPkg *p) {
     if (!p) return;
+    ncz_free(p->prog.ncz);
+    for (int i = 0; i < p->nmanual; i++) ncz_free(p->manual[i].ncz);
     if (p->f != FH_NONE) fh_close(p->f);
     keys_free(&p->keys);
     free(p->e);
@@ -399,19 +724,22 @@ void nxpkg_close(NxPkg *p) {
 }
 
 // ------------------------------------------------------------------ sections
-typedef struct { NxPkg *p; const uint8_t *fs; uint64_t start, size; NxAes key; uint8_t *ks; } Section;
+typedef struct { NxPkg *p; Nca *nca; const uint8_t *fs; uint64_t start, size; NxAes key; uint8_t *ks; } Section;
 
-static bool section_open(NxPkg *p, int i, Section *s) {
-    uint64_t st = (uint64_t)le32(p->hdr + 0x240 + i * 16) * 0x200, en = (uint64_t)le32(p->hdr + 0x244 + i * 16) * 0x200;
+static bool section_open_nca(NxPkg *p, Nca *nca, int i, Section *s) {
+    uint64_t st = (uint64_t)le32(nca->hdr + 0x240 + i * 16) * 0x200, en = (uint64_t)le32(nca->hdr + 0x244 + i * 16) * 0x200;
     if (!st) return false;
-    const uint8_t *fs = p->hdr + 0x400 + i * 0x200;
+    const uint8_t *fs = nca->hdr + 0x400 + i * 0x200;
     uint8_t h[32];
     sha256(fs, 0x200, h);
-    if (memcmp(h, p->hdr + 0x280 + i * 32, 32)) return false;
-    s->p = p, s->fs = fs, s->start = st, s->size = en - st;
-    nx_aes_init(&s->key, p->ctr_key);
+    if (memcmp(h, nca->hdr + 0x280 + i * 32, 32)) return false;
+    s->p = p, s->nca = nca, s->fs = fs, s->start = st, s->size = en - st;
+    nx_aes_init(&s->key, nca->ctr_key);
     s->ks = malloc(CHUNK + 32);
     return s->ks != NULL;
+}
+static bool section_open(NxPkg *p, int i, Section *s) {
+    return section_open_nca(p, &p->prog, i, s);
 }
 static void section_close(Section *s) {
     nx_wipe(&s->key, sizeof s->key);
@@ -419,31 +747,42 @@ static void section_close(Section *s) {
 }
 // size bytes at rel in the section, decrypted (AES-CTR: the section's counter, then the 16-byte block number).
 // hi (8 bytes, may be NULL): the counter's upper half instead of the section's (a BKTR subsection's: hi[4..7] is its
-// counter value).
+// counter value). For .ncz files, ranges marked crypto_type 3/4 in NCZSECTN are already plaintext in the Zstd stream.
 static bool section_read_ctr(Section *s, uint64_t rel, uint8_t *dst, size_t size, const uint8_t *hi) {
     if (rel + size > s->size) return false;
     while (size) {
-        uint64_t abs = s->start + rel, aligned = abs & ~15ull;
-        size_t skip = (size_t)(abs - aligned), n = size > CHUNK - 16 ? CHUNK - 16 : size, blocks = (skip + n + 15) / 16;
-        uint8_t *ctr = s->ks;
-        for (size_t b = 0; b < blocks; b++) {
-            uint8_t *c = ctr + b * 16;
-            for (int j = 0; j < 8; j++) c[j] = hi ? hi[j] : s->fs[0x147 - j];
-            uint64_t blk = aligned / 16 + b;
-            for (int j = 0; j < 8; j++) c[15 - j] = (uint8_t)(blk >> (8 * j));
+        uint64_t abs = s->start + rel;
+        size_t run = size;
+        bool plain = s->fs[4] == 1 || ncz_range_is_decrypted(s->nca, abs, &run);
+        if (plain) {
+            if (!nca_read_raw(s->p, s->nca, abs, dst, run)) return false;
+            rel += run, dst += run, size -= run;
+            continue;
         }
-        nx_aes_encrypt(&s->key, ctr, ctr, blocks * 16);
-        if (skip) {
-            uint8_t first[16];
-            if (!read_at(s->p->f, s->p->nca_off + aligned, first, 16)) return false;
-            size_t k = 16 - skip < n ? 16 - skip : n;
-            for (size_t j = 0; j < k; j++) dst[j] = first[skip + j] ^ ctr[skip + j];
-            if (n > k && !read_at(s->p->f, s->p->nca_off + aligned + 16, dst + k, n - k)) return false;
-        } else if (!read_at(s->p->f, s->p->nca_off + abs, dst, n)) {
-            return false;
+        size_t rem = run;
+        while (rem) {
+            uint64_t cur = s->start + rel, aligned = cur & ~15ull;
+            size_t skip = (size_t)(cur - aligned), n = rem > CHUNK - 16 ? CHUNK - 16 : rem, blocks = (skip + n + 15) / 16;
+            uint8_t *ctr = s->ks;
+            for (size_t b = 0; b < blocks; b++) {
+                uint8_t *c = ctr + b * 16;
+                for (int j = 0; j < 8; j++) c[j] = hi ? hi[j] : s->fs[0x147 - j];
+                uint64_t blk = aligned / 16 + b;
+                for (int j = 0; j < 8; j++) c[15 - j] = (uint8_t)(blk >> (8 * j));
+            }
+            nx_aes_encrypt(&s->key, ctr, ctr, blocks * 16);
+            if (skip) {
+                uint8_t first[16];
+                if (!nca_read_raw(s->p, s->nca, aligned, first, 16)) return false;
+                size_t k = 16 - skip < n ? 16 - skip : n;
+                for (size_t j = 0; j < k; j++) dst[j] = first[skip + j] ^ ctr[skip + j];
+                if (n > k && !nca_read_raw(s->p, s->nca, aligned + 16, dst + k, n - k)) return false;
+            } else if (!nca_read_raw(s->p, s->nca, cur, dst, n)) {
+                return false;
+            }
+            for (size_t j = skip ? 16 - skip : 0; j < n; j++) dst[j] ^= ctr[skip + j];
+            rel += n, dst += n, rem -= n, size -= n;
         }
-        for (size_t j = skip ? 16 - skip : 0; j < n; j++) dst[j] ^= ctr[skip + j];
-        rel += n, dst += n, size -= n;
     }
     return true;
 }
@@ -455,9 +794,9 @@ bool nxpkg_extract_exefs(NxPkg *p, const char *dir, char *why, size_t why_size) 
     uint8_t *hashes = NULL, *pfs = NULL;
     Section s = {0};
     for (int i = 0; i < 4; i++) {
-        const uint8_t *fs = p->hdr + 0x400 + i * 0x200;
-        if (!le32(p->hdr + 0x240 + i * 16) || fs[2] != 1 || fs[3] != 2) continue;
-        if (fs[4] != 3 || !section_open(p, i, &s)) FAIL("The game file's code section can't be read (damaged?).");
+        const uint8_t *fs = p->prog.hdr + 0x400 + i * 0x200;
+        if (!le32(p->prog.hdr + 0x240 + i * 16) || fs[2] != 1 || fs[3] != 2) continue;
+        if ((fs[4] != 1 && fs[4] != 3) || !section_open(p, i, &s)) FAIL("The game file's code section can't be read (damaged?).");
         uint32_t bs = le32(fs + 0x28), levels = le32(fs + 0x2C);
         uint64_t hoff = le64(fs + 0x30), hsize = le64(fs + 0x38), poff = le64(fs + 0x40), psize = le64(fs + 0x48);
         if (levels != 2 || !bs || psize > (512u << 20) || hsize > (16u << 20)) FAIL("Unsupported code section layout.");
@@ -501,20 +840,24 @@ fail:
     return false;
 }
 
-static int romfs_section(NxPkg *p) {
+static int romfs_section_nca(const Nca *nca, bool is_update) {
     for (int i = 0; i < 4; i++) {
-        const uint8_t *fs = p->hdr + 0x400 + i * 0x200;
-        // (an update's: AES-CTR with BKTR, crypt type 4)
-        if (le32(p->hdr + 0x240 + i * 16) && fs[2] == 0 && fs[3] == 3 && fs[4] == (p->is_update ? 4 : 3) &&
-            !memcmp(fs + 8, "IVFC", 4))
+        const uint8_t *fs = nca->hdr + 0x400 + i * 0x200;
+        // (an update's: AES-CTR with BKTR, crypt type 4; manual/base: AES-CTR 3 or unencrypted 1)
+        bool crypt_ok = is_update ? (fs[4] == 4) : (fs[4] == 3 || fs[4] == 1);
+        if (le32(nca->hdr + 0x240 + i * 16) && fs[2] == 0 && fs[3] == 3 && crypt_ok && !memcmp(fs + 8, "IVFC", 4))
             return i;
     }
     return -1;
 }
 
+static int romfs_section(NxPkg *p) {
+    return romfs_section_nca(&p->prog, p->is_update);
+}
+
 uint64_t nxpkg_romfs_size(NxPkg *p) {
     int i = romfs_section(p);
-    return i < 0 ? 0 : le64(p->hdr + 0x400 + i * 0x200 + 0x18 + 5 * 24 + 8);
+    return i < 0 ? 0 : le64(p->prog.hdr + 0x400 + i * 0x200 + 0x18 + 5 * 24 + 8);
 }
 
 // The RomFS image of an IVFC section (fs: its FS header, read through rd): every block of all six hash levels checked,
@@ -762,23 +1105,95 @@ bool romfs_image_extract_dir(const char *image, const char *dir, const char *out
     dirs = malloc(dsz ? dsz : 1), files = malloc(fsz ? fsz : 1), buf = malloc(CHUNK);
     if (!dirs || !files || !buf || !read_at(img, doff, dirs, dsz) || !read_at(img, foff, files, fsz))
         FAIL("The game data image can't be read.");
-    // the folder named dir among the root's children
-    uint32_t c = dsz >= 24 ? le32(dirs + 8) : 0xFFFFFFFFu;
-    size_t dl = strlen(dir);
-    for (int guard = 0; c != 0xFFFFFFFFu && guard < 100000; guard++) {
-        if ((uint64_t)c + 24 > dsz) break;
-        uint32_t nl = le32(dirs + c + 20);
-        if (nl == dl && (uint64_t)c + 24 + nl <= dsz && !memcmp(dirs + c + 24, dir, dl)) break;
-        c = le32(dirs + c + 4);
+    // the folder named dir among the root's children (or root itself when dir is NULL / empty)
+    uint32_t c = 0;
+    if (dir && *dir) {
+        c = dsz >= 24 ? le32(dirs + 8) : 0xFFFFFFFFu;
+        size_t dl = strlen(dir);
+        for (int guard = 0; c != 0xFFFFFFFFu && guard < 100000; guard++) {
+            if ((uint64_t)c + 24 > dsz) break;
+            uint32_t nl = le32(dirs + c + 20);
+            if (nl == dl && (uint64_t)c + 24 + nl <= dsz && !memcmp(dirs + c + 24, dir, dl)) break;
+            c = le32(dirs + c + 4);
+        }
+        if (c == 0xFFFFFFFFu || (uint64_t)c + 24 > dsz) FAIL("The game data has no %s folder.", dir);
+    } else if (dsz < 24) {
+        FAIL("The RomFS image has no root directory.");
     }
-    if (c == 0xFFFFFFFFu || (uint64_t)c + 24 > dsz) FAIL("The game data has no %s folder.", dir);
-    if (!copy_dir(img, hd, dirs, dsz, files, fsz, c, out, buf, 0)) FAIL("Copying %s out of the game data failed.", dir);
+    if (!copy_dir(img, hd, dirs, dsz, files, fsz, c, out, buf, 0))
+        FAIL("Copying %s out of the game data failed.", dir && *dir ? dir : "files");
     fh_close(img);
     free(dirs), free(files), free(buf);
     return true;
 fail:
     if (img != FH_NONE) fh_close(img);
     free(dirs), free(files), free(buf);
-    LOG("[nxpkg] %s from %s: %s\n", dir, image, why ? why : "failed");
+    LOG("[nxpkg] %s from %s: %s\n", dir && *dir ? dir : "(root)", image, why ? why : "failed");
     return false;
+}
+
+// Whether a manual NCA is the Action Guide: its RomFS has the folder "html-document" at the root (the legal notices
+// have important.htdocs, ipnotices.htdocs ...). Only reads the names; the extraction checks the hashes.
+static bool manual_is_guide(NxPkg *p, Nca *m) {
+    int i = romfs_section_nca(m, false);
+    Section s = {0};
+    uint8_t hd[80], *dirs = NULL;
+    bool found = false;
+    if (i >= 0 && section_open_nca(p, m, i, &s)) {
+        uint64_t image = le64(s.fs + 0x18 + 5 * 24);  // (the last IVFC level: the RomFS image)
+        if (section_read(&s, image, hd, sizeof hd) && le64(hd) == 80) {
+            uint64_t off = le64(hd + 24), size = le64(hd + 32);
+            if (size >= 24 && size <= (4u << 20) && (dirs = malloc(size)) && section_read(&s, image + off, dirs, size)) {
+                static const char name[] = "html-document";
+                uint32_t c = le32(dirs + 8);
+                for (int guard = 0; !found && c != 0xFFFFFFFFu && guard < 1000 && (uint64_t)c + 24 <= size; guard++) {
+                    uint32_t nl = le32(dirs + c + 20);
+                    found = nl == sizeof name - 1 && (uint64_t)c + 24 + nl <= size && !memcmp(dirs + c + 24, name, nl);
+                    c = le32(dirs + c + 4);
+                }
+            }
+        }
+    }
+    free(dirs);
+    section_close(&s);
+    return found;
+}
+static Nca *manual_guide(NxPkg *p) {
+    if (!p) return NULL;
+    if (!p->guide) {
+        p->guide = -1;
+        for (int i = 0; i < p->nmanual && p->guide < 0; i++)
+            if (manual_is_guide(p, &p->manual[i])) p->guide = i + 1;
+    }
+    return p->guide > 0 ? &p->manual[p->guide - 1] : NULL;
+}
+
+bool nxpkg_has_manual(NxPkg *p) { return manual_guide(p) != NULL; }
+
+bool nxpkg_extract_manual(NxPkg *p, const char *dir, char *why, size_t why_size) {
+    Section s = {0};
+    Nca *m = manual_guide(p);
+    if (!m) {
+        if (why && why_size) snprintf(why, why_size, "This package has no Action Guide (HtmlDocument) NCA.");
+        return false;
+    }
+    int i = romfs_section_nca(m, false);
+    if (i < 0 || !section_open_nca(p, m, i, &s)) {
+        section_close(&s);
+        if (why && why_size) snprintf(why, why_size, "The Action Guide section couldn't be opened.");
+        return false;
+    }
+    if (!mkdir_w(dir)) {
+        section_close(&s);
+        if (why && why_size) snprintf(why, why_size, "The folder %s couldn't be made.", dir);
+        return false;
+    }
+    char tmp[1100];
+    snprintf(tmp, sizeof tmp, "%s/.manual.romfs.tmp", dir);
+    bool ok = extract_ivfc(s.fs, read_section, &s, tmp, NULL, why, why_size);
+    section_close(&s);
+    if (ok) ok = romfs_image_extract_dir(tmp, "", dir, why, why_size);
+    remove_w(tmp);
+    if (ok) LOG("[nxpkg] Action Guide (HtmlDocument) extracted to %s\n", dir);
+    return ok;
 }

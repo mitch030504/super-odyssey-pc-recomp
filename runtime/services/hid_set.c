@@ -82,8 +82,9 @@ static void language_list(IpcReq *req, IpcResp *resp, int max) {
 
 SERVICE("set", set) {
     (void)s;
+    extern const char *odyssey_system_language(void);  // (hle/odyssey_language.c)
     switch (req->cmd) {
-    case 0: OUT(uint64_t, 0) = lang_code(settings_language()); resp_size(resp, 8); break;  // GetLanguageCode
+    case 0: OUT(uint64_t, 0) = lang_code(odyssey_system_language()); resp_size(resp, 8); break;  // GetLanguageCode
     case 1: language_list(req, resp, 15); break;                                   // GetAvailableLanguageCodes
     case 2: {                                                                      // MakeLanguageCode
         uint32_t i = IN(uint32_t, 0);

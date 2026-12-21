@@ -24,14 +24,14 @@ static struct {
     PfnFfxConfigure configure;
     ffxContext context;
     uint64_t version[2];
-    bool ml;
+    bool ml, hdr;
     uint32_t w, h, ow, oh;  // (w / h: the largest render size the context takes - maxRenderSize; ow / oh: the output)
     uint32_t last_w, last_h;  // (the render size of the last frame dispatched)
 } fsr;
 static atomic_bool ready[2];
 
-bool vk_fsr3_available(void) { return atomic_load_explicit(&ready[0], memory_order_relaxed); }
-bool vk_fsr4_available(void) { return atomic_load_explicit(&ready[1], memory_order_relaxed); }
+bool vk_fsr3_available(void) { return atomic_load_explicit(&ready[0], memory_order_acquire); }
+bool vk_fsr4_available(void) { return atomic_load_explicit(&ready[1], memory_order_acquire); }
 
 void vk_fsr3_init(void) {
     wchar_t path[2048];
@@ -82,8 +82,8 @@ void vk_fsr3_init(void) {
             fsr.version[1] = 0;
         }
     }
-    atomic_store_explicit(&ready[0], fsr.version[0] != 0, memory_order_relaxed);
-    atomic_store_explicit(&ready[1], fsr.version[1] != 0, memory_order_relaxed);
+    atomic_store_explicit(&ready[0], fsr.version[0] != 0, memory_order_release);
+    atomic_store_explicit(&ready[1], fsr.version[1] != 0, memory_order_release);
     if (!fsr.version[1]) LOG("[fsr4] no ML provider supports this GPU; FSR 3.1 fallback is %s\n", fsr.version[0] ? "available" : "unavailable");
 }
 
@@ -134,14 +134,14 @@ bool vk_fsr3_dispatch(VkCommandBuffer cb, const Fsr3Frame *f) {
     // larger): the game lowers its own render size in some scenes (the opening cutscene: 800x450), and a context made
     // for one size skipped every frame of another (#66). A larger render size or another output: a new context.
     uint32_t mw = f->w > f->ow ? f->w : f->ow, mh = f->h > f->oh ? f->h : f->oh;
-    if (fsr.context && (f->w > fsr.w || f->h > fsr.h || fsr.ow != f->ow || fsr.oh != f->oh || fsr.ml != ml)) vk_fsr3_release();
+    if (fsr.context && (f->w > fsr.w || f->h > fsr.h || fsr.ow != f->ow || fsr.oh != f->oh || fsr.ml != ml || fsr.hdr != f->hdr)) vk_fsr3_release();
     if (!fsr.context) {
         struct ffxCreateBackendVKDesc backend = {.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK,
             .deviceContext = {g_vk.dev, g_vk.phys, vkGetDeviceProcAddr}};
         struct ffxOverrideVersion version = {.header = {FFX_API_DESC_TYPE_OVERRIDE_VERSION, &backend.header}, .versionId = fsr.version[ml]};
         struct ffxCreateContextDescUpscaleVersion api = {.header = {FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE_VERSION, &version.header}, .version = FFX_UPSCALER_VERSION};
         struct ffxCreateContextDescUpscale desc = {.header = {FFX_API_CREATE_CONTEXT_DESC_TYPE_UPSCALE, ml ? &api.header : &version.header},
-            .flags = FFX_UPSCALE_ENABLE_AUTO_EXPOSURE | FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE,
+            .flags = FFX_UPSCALE_ENABLE_AUTO_EXPOSURE | (f->hdr ? FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE : FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE),
             .maxRenderSize = {mw, mh}, .maxUpscaleSize = {f->ow, f->oh}};
         ffxReturnCode_t r = fsr.create(&fsr.context, &desc.header, NULL);
         if (r) {
@@ -152,12 +152,14 @@ bool vk_fsr3_dispatch(VkCommandBuffer cb, const Fsr3Frame *f) {
             return false;
         }
         fsr.ml = ml;
+        fsr.hdr = f->hdr;
         fsr.w = mw; fsr.h = mh; fsr.ow = f->ow; fsr.oh = f->oh;
         fsr.last_w = fsr.last_h = 0;
         struct ffxQueryGetProviderVersion provider = {.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION};
         fsr.query(&fsr.context, &provider.header);
-        LOG("[fsr%d] context created: up to %ux%u -> %ux%u, provider %s%s\n", ml ? 4 : 3, mw, mh, f->ow, f->oh,
-            provider.versionName ? provider.versionName : "unknown", f->ml && !ml ? " (FSR 4 unavailable: analytical fallback)" : "");
+        LOG("[fsr%d] context created: up to %ux%u -> %ux%u%s, provider %s%s\n", ml ? 4 : 3, mw, mh, f->ow, f->oh,
+            f->hdr ? " (HDR)" : "", provider.versionName ? provider.versionName : "unknown",
+            f->ml && !ml ? " (FSR 4 unavailable: analytical fallback)" : "");
     }
     // (a new render size: the history of the old one doesn't line up with it - started again)
     bool resized = fsr.last_w && (fsr.last_w != f->w || fsr.last_h != f->h);
@@ -176,7 +178,7 @@ bool vk_fsr3_dispatch(VkCommandBuffer cb, const Fsr3Frame *f) {
         .enableSharpening = f->sharpness > 0, .sharpness = f->sharpness,
         .frameTimeDelta = f->dt_ms, .preExposure = 1, .reset = f->reset || resized,
         .cameraNear = f->near_z, .cameraFar = f->far_z, .cameraFovAngleVertical = f->fov_y, .viewSpaceToMetersFactor = 0.01f,
-        .flags = FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB};
+        .flags = f->hdr ? 0u : FFX_UPSCALE_FLAG_NON_LINEAR_COLOR_SRGB};
     input_layouts(cb, f, true);
     ffxReturnCode_t r = fsr.dispatch(&fsr.context, &desc.header);
     input_layouts(cb, f, false);
@@ -284,6 +286,10 @@ void vk_fg_teardown(VkSwapchainKHR *sc) {
 VkResult vk_fg_get_images(VkSwapchainKHR sc, uint32_t *n, VkImage *images) { return fg.fn.pOutGetSwapchainImagesKHR(g_vk.dev, sc, n, images); }
 VkResult vk_fg_acquire(VkSwapchainKHR sc, VkSemaphore sem, uint32_t *image) {
     return fg.fn.pOutAcquireNextImageKHR(g_vk.dev, sc, UINT64_MAX, sem, VK_NULL_HANDLE, image);
+}
+
+void vk_fg_set_hdr_metadata(VkSwapchainKHR sc, const VkHdrMetadataEXT *meta) {
+    if (fg.fn.pOutSetHdrMetadataEXT) fg.fn.pOutSetHdrMetadataEXT(g_vk.dev, 1, &sc, meta);
 }
 
 static ffxReturnCode_t fg_generate(ffxDispatchDescFrameGeneration *p, void *user) {

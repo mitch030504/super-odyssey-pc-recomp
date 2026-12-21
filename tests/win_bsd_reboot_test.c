@@ -25,6 +25,7 @@
 
 #include "../runtime/hle.h"
 #include "../runtime/ipc.h"
+#include "../runtime/services/bsd_state.h"
 
 // bsd.c's handlers, called without a Service (only their names are ever logged).
 typedef void (*BsdHandler)(Service *s, IpcReq *req, IpcResp *resp);
@@ -137,6 +138,13 @@ static Ret sock_addr(BsdHandler h, uint32_t cmd, int32_t fd, const GSockAddr *a)
     call_init(&c, cmd);
     in32(&c, fd);
     buf(&c, (void *)a, sizeof *a, false);
+    return run(&c, h);
+}
+
+static Ret close_g(BsdHandler h, int32_t fd) {
+    Call c;
+    call_init(&c, 26);
+    in32(&c, fd);
     return run(&c, h);
 }
 
@@ -253,6 +261,23 @@ int main(void) {
         return 2;
     }
     printf("TCP echo server on 127.0.0.1:%u\n", port_of(&srv));
+
+    // bsd_offline: no connection yet, a refused one isn't one, a made one is until its socket is closed
+    uint64_t connects = 99, later;
+    check(bsd_offline(&connects) && connects == 0, "no connection at the start (%llu made)", (unsigned long long)connects);
+    GSockAddr nobody;
+    gsockaddr(&nobody, 0x7F000001u, 1);
+    Ret off = sock_new(test_bsd_u, 2, AF_INET_G, SOCK_STREAM_G);
+    Ret refused = sock_addr(test_bsd_u, 14, off.ret, &nobody);
+    check(refused.ret == -1 && bsd_offline(&later) && later == connects, "a refused connection isn't one");
+    close_g(test_bsd_u, off.ret);
+    off = sock_new(test_bsd_u, 2, AF_INET_G, SOCK_STREAM_G);
+    gsockaddr(&nobody, 0x7F000001u, port_of(&srv));
+    sock_addr(test_bsd_u, 14, off.ret, &nobody);
+    check(!bsd_offline(&later) && later == connects + 1, "a connection counts");
+    close_g(test_bsd_u, off.ret);
+    check(bsd_offline(&later) && later == connects + 1, "its socket closed: no connection again");
+    closesocket(accept(srv.fd, NULL, NULL));
 
     // A connected, blocking TCP socket with nothing to read: Recv waits in the host.
     HANDLE srv_th = CreateThread(NULL, 0, tcp_echo, &srv, 0, NULL);

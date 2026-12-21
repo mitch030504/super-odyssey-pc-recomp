@@ -6,7 +6,7 @@ typedef struct {
     VkFormat color_format;
     uint32_t w, h, ow, oh;
     float jitter[2], dt_ms, near_z, far_z, fov_y, sharpness;
-    bool reset, ml;
+    bool reset, ml, hdr;
 } Fsr3Frame;
 typedef struct {
     VkImage depth, motion;
@@ -30,6 +30,7 @@ VkResult vk_fg_swapchain(const VkSwapchainCreateInfoKHR *ci, VkSwapchainKHR *sc)
 void vk_fg_teardown(VkSwapchainKHR *sc);  // back to a plain swapchain (*sc: none; the caller creates one)
 VkResult vk_fg_get_images(VkSwapchainKHR sc, uint32_t *n, VkImage *images);
 VkResult vk_fg_acquire(VkSwapchainKHR sc, VkSemaphore sem, uint32_t *image);
+void vk_fg_set_hdr_metadata(VkSwapchainKHR sc, const VkHdrMetadataEXT *meta);
 VkResult vk_fg_present(VkQueue q, const VkPresentInfoKHR *pi);  // (queue lock held)
 void vk_fg_prepare(VkCommandBuffer cb, const FgFrame *f);
 void vk_fg_wait(void);  // its presents done (before vkDeviceWaitIdle)
@@ -40,4 +41,5 @@ static inline void vk_fsr3_release(void) {}
 static inline bool vk_fsr3_dispatch(VkCommandBuffer cb, const Fsr3Frame *f) { (void)cb, (void)f; return false; }
 static inline bool vk_fg_active(void) { return false; }
 static inline void vk_fg_prepare(VkCommandBuffer cb, const FgFrame *f) { (void)cb, (void)f; }
+static inline void vk_fg_wait(void) {}
 #endif

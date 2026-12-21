@@ -33,7 +33,8 @@ static inline int settings_display_height(int mode) {
 enum { ANISO_GAME = 0 };
 // Frame rate: FPS_90 / FPS_120 draw 90 / 120 times a second with gameplay at its 60 (runtime/hle/odyssey_120.c); FPS_60
 // as on the Switch
-enum { FPS_60 = 0, FPS_90 = 1, FPS_120 = 2, FPS_72, FPS_100, FPS_144, FPS_165, FPS_180, FPS_240, FPS_AUTO, FPS_COUNT };
+enum { FPS_60 = 0, FPS_90 = 1, FPS_120 = 2, FPS_72, FPS_100, FPS_144, FPS_165, FPS_180, FPS_240, FPS_80,
+       FPS_30, FPS_40, FPS_45, FPS_AUTO, FPS_COUNT };  // (FPS_80: #239; FPS_30/40/45: #244 low-end & Deck OLED caps)
 int settings_fps_hz(int frame_rate);  // FPS_* -> frames per second (60, 90, 120, 72 ...; FPS_AUTO: from the display)
 int settings_game_hz(void);           // the chosen frame rate's frames per second
 extern volatile int g_display_hz;     // (the renderer) the display's refresh rate, whole Hz (0: not known)
@@ -58,7 +59,7 @@ enum { PROMPTS_AUTO = 0, PROMPTS_CONTROLLER = 1, PROMPTS_KEYBOARD = 2, PROMPTS_S
 // Language preference (runtime/services/am.c GetDesiredLanguage, services/hid_set.c GetLanguageCode):
 // the game picks its text language from it, as it would from the Switch's own system setting. LANG_AUTO follows the
 // host locale ($LC_ALL / $LC_MESSAGES / $LANG); the rest are the codes of the languages the game has text for.
-enum { LANG_AUTO = 0, LANG_PT_BR = 12, N_LANGUAGES = 13 };
+enum { LANG_AUTO = 0, LANG_PT_BR = 12, LANG_ES_419 = 13, N_LANGUAGES = 14 };
 // The menu's own language: Auto follows the game's (when this menu has a translation for it), or a fixed one
 // (the same list as the game's: an index into g_language_codes / g_language_names, 0 = Auto; a language with no
 // translation file in lang/ shows the menu in English)
@@ -67,6 +68,12 @@ extern const char *const g_language_codes[N_LANGUAGES];  // Persistencia; pt-BR 
 extern const char *const g_language_names[N_LANGUAGES];  // for the menu ("Auto", "Japanese", ..., "Spanish")
 
 enum { FG_OFF, FG_FSR, FG_DLSS, FG_COUNT };  // (frame_gen: AMD FSR - fsr3_sdk.c; NVIDIA DLSS - sl_glue.cpp)
+// Stereoscopic 3D (Display tab "3D display"; runtime/hle/odyssey_stereo.c draws the scene twice a frame from two cameras,
+// nvn/vulkan/exec.c puts the two pictures together, nvn/vulkan/leiasr.c / leiasr_linux.c weave them for a LeiaSR display):
+// SBS = side by side (each eye squeezed into half the width: 3D TVs and projectors), OU = over / under (half the
+// height each), LEIASR = the Leia SR runtime's weaver (Acer SpatialLabs, Samsung Odyssey 3D): Direct3D 11 on Windows, Vulkan on Linux
+enum { STEREO_OFF = 0, STEREO_SBS = 1, STEREO_OU = 2, STEREO_LEIASR = 3, STEREO_COUNT };
+static const char *const STEREO_NAMES[STEREO_COUNT] = {"off", "sbs", "ou", "leiasr"};
 enum { AUDIO_OUT_AUTO, AUDIO_OUT_STEREO, AUDIO_OUT_SURROUND, AUDIO_OUT_COUNT };  // (audio_output: Auto = 5.1 when the device has 6+ channels)
 
 typedef struct {
@@ -80,9 +87,21 @@ typedef struct {
     int antialias;       // AA_*: anti-aliasing of the game image before it is scaled to the window
     int dlss_mode, dlss_preset;  // Windows NVIDIA modes and model hints, applied during play
     bool temporal_off;   // the menu's Upscale method: Off (the default) - no temporal upscaler, whatever the modes below
+    int stereo_mode;        // STEREO_*: stereoscopic 3D output (Windows / Linux Vulkan)
+    float stereo_depth;     // 0.1..6 (%): the eyes' separation as the parallax of the far distance, in percent of the
+                            // picture's width (1.5: 1.5% - comfortable on a monitor; a TV across the room takes more)
+    bool stereo_auto_converge;  // on (default): the screen plane follows the camera's target (Mario, or what a cutscene
+                            // looks at), smoothed, snapping at a camera cut; off: stereo_convergence
+    int stereo_converge_scale;  // 50..200 (%): auto - the screen plane at this share of the target's distance (under 100:
+                            // Mario in front of the screen)
+    int stereo_convergence; // 100..20000: manual - the distance of the screen plane in the game's units (~1 cm each)
+    bool stereo_full_rate;  // 3D pictures at the full frame rate (twice the draws); off: the frame rate's draws shared by the eyes
+    bool stereo_swap_eyes;  // the left eye's picture on the right and the other way round (a display that expects it)
     int frame_gen;          // FG_*: frame generation (Windows; needs an Upscale method): a generated frame between each two
     int low_latency;        // 0 off, 1 on, 2 on + boost: NVIDIA Reflex (Streamline: sl_glue.cpp)
     int hud_edges;          // pictures wider than 16:9: 1 the HUD at the picture's edges (default), 0 in a centred 16:9 box
+    bool snapshot_clean;    // Snapshot Mode without its white frame and button guide (runtime/hle/odyssey_120.c layout_draw)
+    bool tutorial_videos;   // the game's lower-right tutorial video popups (PlayGuideMovie layouts, #335)
     int narrow_full;        // pictures narrower than 16:9 (16:10, 4:3): 0 the 16:9 view's height, sides cut (default),
                             // 1 its full width, taller (runtime/hle/odyssey_wide.c, #112)
     int temporal_backend, fsr3_mode, fsr3_sharpness, fsr3_cas_sharpness;
@@ -104,6 +123,8 @@ typedef struct {
     bool deband;         // smooth gradients: the game's final picture in half floats, dithered into the window (Vulkan:
                          // nvn/vulkan/textures.c vk_deband)
     float volume;        // master volume, 1 = 100%
+    int volume_music;    // the game's music (title screen, radio), percent (0-200), on top of the master volume
+    int volume_sfx;      // sound effects and voices, percent (0-200), on top of the master volume
     bool reverb;         // the audio renderer's reverb effect
     int audio_output;    // AUDIO_OUT_*: what the game is told the TV has (services/audio.c audio_channels, #35)
     bool movie_audio;
@@ -142,6 +163,7 @@ typedef struct {
     int mouse_smoothing;     // percent, 0..90: the mouse camera's movement averaged over recent samples (0: raw)
     bool rumble;         // the controller's vibration (the game's HD rumble: runtime/hle/input.c input_vibration)
     int rumble_strength;  // 25..100 (%): how strong the vibration is
+    bool renhdrum;       // Windows: DualSense HD haptics via RenHDrum (renhdrum.dll); on by default (#216, #247)
     int switch2;          // Switch 2 controllers over Bluetooth LE (runtime/switch2*.c): 0 off, 1 on, 2 on and logs every
                           // advertising device once; read at start (ODYSSEY_SWITCH2 overrides)
     // Each controller stick (runtime/hle/input.c stick_shape): the inner deadzone (percent of its travel that counts as
@@ -161,8 +183,10 @@ typedef struct {
     int mouse_sensitivity_y; // independent vertical speed; old mouse_sensitivity files initialize both axes
     bool mouse_invert_x;
     bool mouse_invert_y; // moving the mouse up turns the camera down
+    int snapshot_camera; // percent, 10..200: how fast the stick and the mouse turn Snapshot Mode's camera, on top of their own speeds (#124)
     int stick_camera_x, stick_camera_y; // percent, 25..400; the camera only, never Mario's movement or menus
     bool stick_camera_invert_x, stick_camera_invert_y;
+    int sherm_aim_x, sherm_aim_y; // percent, 25..400: Sherm's aim speed per axis (#165), 100 = the game's own
     int prompts;         // PROMPTS_*: the game's button icons as key caps / a mouse, or the controller's (nvn/kbprompts.c)
     int language;        // LANG_AUTO or an index into g_language_codes: the game's text language
     int menu_language;   // MENU_LANG_*: this menu's own text (runtime/ui/i18n.mm); applies at the next start
@@ -172,6 +196,8 @@ typedef struct {
     int memory;          // MEMORY_*: how much memory the renderer may use to spare stutters (settings_low_memory)
     bool low_gpu_memory; // shader global memory: import only the guest heap windows shaders use, not the whole heap
                          // (nvn/vulkan/exec.c gwin_decide; read at start; #120 - 8 GB PCs with integrated graphics)
+    bool extended_memory; // the game's heap may grow to 8 GB, not 3.25 (HD texture packs' code patches, #279; rt.h
+                          // HEAP_MAX, kernel.c kernel_memory_layout_init; read at start; not on macOS)
     bool shader_preload; // a stage's shaders get their libraries when the stage sets them up, not at their first draw
                          // (nvn/vulkan/exec.c compile_program; more memory)
     bool shader_wait;    // a draw whose shader is still loading waits for it (a hitch) instead of being left out /
@@ -181,13 +207,15 @@ typedef struct {
                          // (nvn/vulkan/exec.c dq_*; read at start)
     int early_fences;    // 1 on (the default), 0 off: the game goes on once its frame is translated, not
                          // when the GPU has run it (nvn/objects.c nvnSyncWait; ODYSSEY_SYNC_EARLY overrides)
-    int shadow_quality;  // 0 as the Switch, 1 high (2x), 2 ultra (4x): shadow map size (nvn/vulkan/textures.c shadow_factor)
+    int shadow_quality;  // 0 as the Switch, 1 high (2x), 2 ultra (4x), 3 low (0.5x): shadow map size (nvn/vulkan/textures.c shadow_factor)
     int bloom_quality;   // 0 as the Switch, 1 high: the glow images enlarged with a smooth (B-spline) filter instead of
                          // bilinear (maxwell/translate.c bloomUp, set per draw in exec.c stage_set; ODYSSEY_BLOOM_QUALITY)
     int ambient_occlusion;  // 0 off (as the Switch: its levels have none), 1 on: GTAO from the scene's depth, darkening
                             // corners and contact (nvn/vulkan/gtao.c; ODYSSEY_GTAO=0/1)
     int draw_distance;   // 0 as the Switch, 1 high (2x), 2 very high (4x): actors, their detail models and fades
                          // reach farther (runtime/hle/odyssey_draw.c; ODYSSEY_DRAW_DISTANCE=<factor> for tests)
+    int far_anim;  // 0 as the Switch: faraway characters animate in steps; 1 medium: steps start farther and stay
+                   // small; 2 every frame (runtime/hle/odyssey_draw.c odyssey_far_anim_apply; ODYSSEY_FAR_ANIM=0..2)
     bool shader_known_only; // shaders set up ahead only when drawn before (any run): less CPU after a stage loads,
                          // more first-draw builds (exec.c renderer_program_hint; ODYSSEY_PREWARM=3). Off by default.
     bool fast_arrival;   // "Faster kingdom arrival" (menu): the three below together; off: all three off
@@ -231,6 +259,9 @@ typedef struct {
     int grade_blowout;   // 0..100: very bright colours fade to white (0: off)
     int grade_flare;     // 0..100: the darkest shades deepened (0: off)
     int grade_bloom;     // 0..100: the game's glow, 50 = as the game
+    bool reduce_motion;  // disable smooth menu transitions and animated focus/slider easing
+    bool menu_dark;      // the settings menu and the start page dark (ui/theme.h); the game's own PC Settings page stays light
+    bool menu_guide_button;  // allow controller Home / Guide / Steam button to open this menu (off by default on Steam Deck, #251)
 } Settings;
 // The pipeline warm-up at start: Auto picks Long on PCs with 16 GB of memory or more
 enum { WARMUP_AUTO = 0, WARMUP_NORMAL = 1, WARMUP_LONG = 2, WARMUP_COUNT };
@@ -280,6 +311,8 @@ void settings_save(void);
 // every setting back to the first-start one, as the Switch (controls, languages, card, volume kept); the old file kept
 // as settings.backup-<date>.ini, its name in backup. False: the backup failed and nothing changed
 bool settings_restore_switch(char *backup, size_t backup_size);
+// A low-end PC's first start: what was chosen for it, for the start page ("" when nothing was)
+const char *settings_low_end_note(void);
 // The console mode in effect this run (read once: a change applies at the next start; ODYSSEY_HANDHELD=1 / =0 overrides)
 bool settings_handheld(void);
 bool settings_online(void);  // the setting `online` (Online multiplayer (SMOO-Plus): the network and the code mods), or
@@ -302,3 +335,11 @@ bool settings_mod_off(const char *id);
 void settings_set_mod_off(const char *id, bool off);
 // The anisotropy the game started with (the menu's value applies at the next start): 0 = the game's own
 int settings_aniso_at_start(void);
+// Clear start-of-run cached latches (called when leaving the pre-game Start Screen so edits made there take effect)
+void settings_reset_latched(void);
+// Capture the active session's restart-sensitive settings once the game boots; returns count of pending changes
+void settings_capture_boot_state(void);
+int settings_pending_restarts(char *summary, size_t cap);
+// Boot-time values for individual restart-only rows
+int settings_texture_detail_at_start(void);
+int settings_record_thread_at_start(void);

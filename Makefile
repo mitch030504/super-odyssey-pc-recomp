@@ -164,10 +164,12 @@ GENARCH  ?= -march=x86-64-v3  # AVX2 + FMA for the lifted FP/SIMD code (simd.h);
 GENFLAGS += -D_FILE_OFFSET_BITS=64 $(GENARCH)
 LDFLAGS  := -fuse-ld=lld -Wl,--stack,16777216 $(if $(DEPS),-L$(DEPS)/lib) -lSDL3 -lavformat -lavcodec -lavutil -lswscale \
             -lvulkan-1 -lwinmm -lole32 -lruntimeobject -lshell32 -lcomdlg32 -luuid -lshaderc_shared -l:libzstd.a -lpdh -lbcrypt -lwinhttp -lwintrust -lcrypt32 -lws2_32 \
+            -lwinpthread -ld3d11 -ldxgi -ldxguid \
             $(if $(CONSOLE),,-Wl$(comma)--subsystem$(comma)windows)  # no console window (log -> SuperOdysseyRecomp.log); CONSOLE=1: one
 BACKEND_SRC := $(wildcard runtime/nvn/vulkan/*.c) $(wildcard runtime/nvn/vulkan/*.cpp)
 BACKEND_OBJ := $(patsubst runtime/%.cpp,$(B)/rt/%.o,$(patsubst runtime/%.c,$(B)/rt/%.o,$(BACKEND_SRC)))
 BACKEND_OBJ += $(B)/rt/platform/windows_rc.o  # the .exe's icon (Explorer, taskbar)
+BACKEND_OBJ += $(B)/rt/platform/renhdrum_recomp_bridge.o
 WINDRES  ?= windres
 IMGUI_OBJ += $(B)/imgui/imgui_impl_vulkan.o
 UIFLAGS  := -x c++ $(OSFLAGS)  # the .mm UI sources are plain C++ apart from __APPLE__ blocks
@@ -232,6 +234,9 @@ $(B)/rt/gamelib.o: $(GAMELIB_SRCS) Makefile  # (GAMELIB_ID is computed there)
 PREP_SRCS := runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h runtime/nvn/vulkan/shaders.c \
              runtime/nvn/vulkan/known_programs.txt
 PREP_ID := $(shell cat $(PREP_SRCS) | tr -d '\015' | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-12)
+# (1.4.5's sources make the same shaders as 1.4.4's - a Vulkan 1.2 card's target and a test switch changed: they keep its
+# id, so nobody prepares again; void by itself with the next change to these files)
+PREP_ID := $(patsubst bfe8b962175d,38918006d9f5,$(PREP_ID))
 $(B)/rt/nvn/vulkan/device.o: $(PREP_SRCS)
 $(B)/rt/nvn/vulkan/device.o: RTFLAGS += -DPREP_ID='"$(PREP_ID)"'
 # (the same hash labels the game's saved translations - maxwell_translator_stamp: a build's own date and time made every
@@ -250,6 +255,10 @@ $(B)/rt/codemod.o: runtime/codemod.c $(RT_HDRS) $(HLE_FUNCS_SRCS) Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) -DHLE_FUNCS_HASH=0x$(if $(strip $(HLE_FUNCS_HASH)),$(HLE_FUNCS_HASH),$(error HLE_FUNCS_HASH: $(HLE_FUNCS_PY) tools/hle_funcs.py --hash runtime printed nothing (a Python 3: tools/venv, build/gen-venv or PATH)))ull -c $< -o $@
 
+$(B)/rt/platform/renhdrum_recomp_bridge.o: third_party/renhdrum/renhdrum_recomp_bridge.c $(wildcard third_party/renhdrum/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(RTFLAGS) -c $< -o $@
+
 $(B)/rt/%.o: runtime/%.c $(RT_HDRS)
 	@mkdir -p $(dir $@)
 	$(CC) $(RTFLAGS) -c $< -o $@
@@ -265,6 +274,8 @@ $(B)/rt/nvn/smaa_data.o: RTFLAGS += -I$(B)/inc -Ithird_party/smaa/Textures
 $(B)/rt/nvn/vulkan/fsr3_sdk.o: $(wildcard third_party/fsr3_sdk/api/include/*.h) \
     $(wildcard third_party/fsr3_sdk/api/include/vk/*.h) $(wildcard third_party/fsr3_sdk/upscalers/include/*.h)
 $(B)/rt/nvn/vulkan/xess_sdk.o: $(wildcard third_party/xess/include/*.h)
+# the LeiaSR weaver (Windows): Direct3D 11 interop and SEH (__try) around the SR runtime's C++ calls
+$(B)/rt/nvn/vulkan/leiasr.o: RTFLAGS += -fms-extensions
 
 $(B)/rt/%.o: runtime/%.cpp $(RT_HDRS)
 	@mkdir -p $(dir $@)
@@ -410,6 +421,18 @@ $(SMOOIT_TEST): tests/smooit_test.c runtime/smooit.c runtime/smooit.h runtime/do
 test-smooit: $(SMOOIT_TEST)
 	$(SMOOIT_TEST)
 
+
+# SMOO-Plus' packets without a server (runtime/hle/smoo_heap.c, #288): tests/smoo_heap_test.c - freed while there is no
+# connection, and nothing else is. A stand-in for the mod, its heap and the sockets; no game files.
+SMOO_HEAP_TEST := $(B)/test_smoo_heap$(if $(filter windows,$(PLATFORM)),.exe)
+$(SMOO_HEAP_TEST): tests/smoo_heap_test.c runtime/hle/smoo_heap.c runtime/services/bsd_state.h runtime/rt.h runtime/hle.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wno-unused-function -Wno-format -Iruntime -Iruntime/nvn $(OSFLAGS) \
+		-o $@ tests/smoo_heap_test.c -lpthread
+
+.PHONY: test-smoo-heap
+test-smoo-heap: $(SMOO_HEAP_TEST)
+	$(SMOO_HEAP_TEST)
 
 # ssl's IPC trace (runtime/services/ssl.c, ODYSSEY_SSL_TRACE): tests/ssl_trace_test.c drives ISslService, ISslContext
 # and ISslConnection directly - the objects, what the commands set, the trace stub's handshake error, and (in a forked
@@ -810,3 +833,34 @@ dist:
 
 build/test_shaders: tools/test_shaders.m runtime/nvn/maxwell/translate.c runtime/nvn/maxwell/shader.h
 	$(CLANG) -O1 -fobjc-arc -framework Metal -framework Foundation -o $@ tools/test_shaders.m runtime/nvn/maxwell/translate.c
+
+# NSZ / XCZ / NSP + HtmlDocument manual extraction tests (tests/nsz_test.c: #182, #157).
+NSZ_TEST := $(B)/test_nsz$(if $(filter windows,$(PLATFORM)),.exe)
+$(NSZ_TEST): tests/nsz_test.c runtime/nxpkg.c runtime/nxcrypto.c runtime/nxpkg.h runtime/nxcrypto.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -fno-strict-aliasing -Wall -Wextra -Wno-unused-function -Wno-format -Iruntime $(OSFLAGS) \
+		-o $@ tests/nsz_test.c runtime/nxpkg.c runtime/nxcrypto.c -l:libzstd.a
+
+.PHONY: test-nsz
+test-nsz: $(NSZ_TEST)
+	$(NSZ_TEST)
+
+# The runtime's AVX-512 functions (runtime/wide512.c) against plain C versions of them: tests/wide512_test.c (skips
+# on a CPU without AVX-512).
+WIDE512_TEST := $(B)/test_wide512$(if $(filter windows,$(PLATFORM)),.exe)
+$(WIDE512_TEST): tests/wide512_test.c runtime/wide512.c runtime/wide512.h runtime/rt.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -Wall -Wextra -Iruntime $(OSFLAGS) -o $@ tests/wide512_test.c runtime/wide512.c
+.PHONY: test-wide512
+test-wide512: $(WIDE512_TEST)
+	$(WIDE512_TEST)
+
+# Temporal upscaler render-size tests (DLSS / FSR / XeSS scaling ratios and aspect ratio uniformity).
+TEMPORAL_SCALE_TEST := $(B)/test_temporal_scale$(if $(filter windows,$(PLATFORM)),.exe)
+$(TEMPORAL_SCALE_TEST): tests/temporal_scale_test.c runtime/nvn/vulkan/temporal_scale.h
+	@mkdir -p $(dir $@)
+	$(CC) -O2 -g -Wall -Wextra -Iruntime $(OSFLAGS) -o $@ tests/temporal_scale_test.c -lm
+
+.PHONY: test-temporal-scale
+test-temporal-scale: $(TEMPORAL_SCALE_TEST)
+	$(TEMPORAL_SCALE_TEST)

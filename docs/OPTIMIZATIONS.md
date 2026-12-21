@@ -60,6 +60,28 @@ Deck: 46-49 FPS -> ~60.
 **A compute-only queue** for small dispatches that store to game memory: submitted at once, on their own timeline, so
 they never wait behind a frame's graphics work. Guard waits 300-450 ms per 2 s -> 0.
 
+**Windows (2026-12-19)**: the guarded writes and the compute-only queue were Linux-only through 1.4.11; this change
+brings them to Windows (AMD and NVIDIA by default, Intel opt-in with `ODYSSEY_GPU_WRITE_GUARD=1`; `=0` turns them off).
+Pages of the host-imported guest heap are protected with `VirtualProtect(PAGE_NOACCESS)` at the fence; a vectored
+exception handler waits for the GPU for a fault in a result range, and opens the page for one instruction (trap flag,
+`EXCEPTION_SINGLE_STEP`) for a touch next to the results, as the Linux signal handlers do. Measured on this PC, game
+1.4.1, save-cap, 1280x720, 3000 frames: AMD Radeon(TM) Graphics iGPU 54-55 -> 60.0 FPS, wait ~1368 -> ~4 ms per 2 s,
+submissions ~1085 -> 240 per 2 s, `[hitch]` lines 76 -> 8; RTX 4090 60 FPS both (submissions 1200 -> 238 per 2 s);
+game 1.0.0 60 FPS. With the compute queue off the guard path itself ran at 60 FPS (13,184 pages protected, 40 waits
+39.3 ms in all, 6,228 single-stepped touches). The `dispatch_compute -> vk_submit_extra` device-lost stack seen on
+an RX 6650 XT (report 218392) was reproduced on an AMD iGPU with the guard off (`ODYSSEY_VK_RECORD_THREAD=1`) and did
+not occur with the guard on over the same route, because guarded compute writes no longer split submissions; not
+confirmed on the RX 6650 XT itself.
+
+**Checked on the Steam Deck and a longer Windows run (2026-12-19)**: the Linux quick build compiles, and the scripted
+Cap Kingdom bench on the Deck (RADV VanGogh, 1280x800, 3300 frames, warm cache) averages **60.00 FPS** over 60 s with
+the guarded writes and compute queue active (2256 guarded ranges, 282 compute-queue dispatches per 2 s, wait median
+6 ms per 2 s, 0 skipped draws). One 87 ms hitch remains at the arrival scene when the cache was brought over from
+the PC (413 compiles / 210 links); a cache prepared on the Deck should not have it. On Windows, game 1.4.1 ran
+12,000 frames (3.3 min) on the AMD iGPU at 60 FPS mean, wait 4.6 ms per 2 s, no guard faults or errors. At 120 FPS
+on the RTX 4090, Multithreaded rendering cut render-thread exec time from 764 to 612 ms per 2 s with no errors
+(98.5 -> 95.7 FPS: still GPU/other-bound there; the option stays off by default).
+
 **Stop the game's first reads from waiting.** Any "read back one texel" path should keep a copy a frame or two old and
 never flush on the first read: Cap Kingdom's fog-height query waited ~25 ms of render thread and ~50 ms of game thread
 on its first frame (no copy yet). Returning "not yet" for that frame removed the hitch.
@@ -93,9 +115,11 @@ libraries built and saved as `VK_KHR_pipeline_binary` data, before the first sta
 - Know where the time goes: on a Deck, scan 43-66 s, translation 159-241 s, library builds 215-539 s.
 - *Prepare again when the cache goes stale.* A driver update makes the driver refuse saved pipeline binaries, and a new
   version may translate shaders differently; a cache marked "prepared" once was trusted forever and every effect built
-  while playing. Record what the cache was made for (GPU vendor / device, driver version, program version) and ask to
-  prepare again when it differs (`runtime/nvn/vulkan/device.c prep_identity` - read from a short-lived Vulkan instance,
-  before the renderer starts).
+  while playing. Record what the cache was made for (GPU vendor / device, driver version, the Vulkan pipeline-cache
+  UUID, program version) and ask to prepare again when it differs (`runtime/nvn/vulkan/device.c prep_identity` - read
+  from a short-lived Vulkan instance, before the renderer starts). The saved `VkPipelineCache` itself is only handed to
+  a driver when its header names the same vendor, device and `pipelineCacheUUID`; a cache from another card or driver
+  (e.g. llvmpipe's) is ignored (`pcache_compatible`), and saved SPIR-V newer than the card's Vulkan version is remade.
 - *Use the whole CPU.* The driver's compile is CPU-bound: every core but one instead of at most 16 took a truly cold
   preparation (our cache deleted, the driver's disk cache redirected to an empty folder) from 136.7 s to 110.0 s on a
   32-thread CPU.
@@ -121,6 +145,10 @@ On by default on every platform.
 - The game's dynamic resolution (`al::GraphicsQualityController`, a Wait -> Reduce -> Recover state machine) drops the
   internal resolution to its floor on weak GPUs and never raises it; turning its Reduce step into a no-op (found from
   the RTTI name in both game versions) keeps the full resolution. A setting, off by default on a Steam Deck.
+- **Weak discrete cards (2026-12-19)**: the low-end first start also covers a discrete GPU with at most 2560 MB of
+  device-local memory (e.g. a 2 GB GeForce MX110: a player's log showed 15-25 FPS at full resolution with only
+  "Memory use Low"). It gets Docked 50%, dynamic resolution and smooth gradients off, like an integrated GPU.
+  `ODYSSEY_LOW_END=gpu` tests that path; 3 GB cards keep the normal settings.
 - The game decides from its GPU timing counters. With early fences a frame is several submissions with the GPU idle
   between them; counting those gaps made a fast camera turn look like heavy GPU work (#51). The counters now carry
   busy time only (per-submission begin / end timestamps; ODYSSEY_LOG_QUALITY=1 logs its Reduce steps).
@@ -137,6 +165,42 @@ On by default on every platform.
 - The placed guest heap (`VK_EXT_map_memory_placed`): the game's memory as Vulkan memory at its guest address removed
   ~3 ms per submission that amdgpu spent re-checking a user-pointer import.
 
+## 8. Render-thread CPU: AVX-512 paths (2026-12-19)
+
+On a CPU with AVX-512 F / BW / DQ / VL (Intel Skylake-X, Ice Lake and later with it on, AMD Zen 4 and later) three
+hot spots of the render thread take an AVX-512 path (runtime/wide512.c, `[cpu] AVX-512 paths: on` in the log;
+`ODYSSEY_AVX512=0`: the old code). Every other CPU runs exactly the code it ran before: the exe stays baseline
+x86-64, the functions are compiled for AVX-512 on their own and called only after the CPU check
+(`tools/check_cpu_baseline.py` skips functions named `*_avx512` and still fails on anything else).
+
+Where the time was (Windows sampling profiler, `ODYSSEY_SAMPLE`, New Donk City rooftop at 240 FPS, ~3,430 draws a
+frame, render thread 83% busy, the game's own thread 22%):
+
+| Spot | Render thread | AVX-512 path |
+|------|---------------|--------------|
+| `draw_`: the pipeline key's hash (`pipe_recipe_hash`, ~90 multiplies one after the other per draw) | 2.7% | The hash's value is part of saved files (first-scene keys, recipes) and stays. It is remembered under a 128-bit hash of the whole key made 64 bytes a step (`wide512_hash_avx512`, XXH3's stripe), so a key seen before skips the recipe copy and the slow hash |
+| `stage_set`: the descriptor-set cache's hash | 1.3% | The same words in a row, one wide hash (this run's cache only) |
+| `odyssey_pose_render_palette` (frame rates above 60): each vertex-stage constant block in the palettes' part of the heap that is no palette - 85% of the asks - walked every palette | 4.2% | The slots' ranges in two flat arrays per pose frame, searched 8 a step (`wide512_range_find_avx512`) |
+
+Measured (Ryzen 9 9950X3D, RTX 5090, game 1.4.1, 1280x720 window, `resolution = 1`, VSync off, 240 FPS, early hand-off on,
+the same exe with `ODYSSEY_AVX512=0` / `=1`, 2-second stats lines of the rooftop view while the camera turns): **off
+157.6 and 158.1 FPS, on 172.5 and 170.2 FPS** (37-38 lines each run, order off-on-on-off), worst frame 18-20 ms either
+way, no skipped draws. At 120 FPS, `ODYSSEY_LOG_POSE=1` counts the same binds answered from palettes (76,668 of
+529,546 in the same window of both runs) and screenshots at three frames differ between off and on no more than two
+off runs differ from each other (0.4-0.8% of pixels: the scene's own motion). `make test-wide512` checks the hash
+against a plain C version for every length to 1,500 bytes, ending at an unreadable page, and the search against a loop.
+
+Not done, and why:
+- **The game code for AVX-512** (a fifth CPU level, `-march=x86-64-v4`): it is 17% of a thread that waits 78% of the
+  time in this view, its vectors are the Switch's 128-bit ones, and a new level would make every AVX-512 player's PC
+  compile the game code again.
+- `prog_key_hash` (0.6%), the rigid-bone lookup (1.4%, a cache miss more than arithmetic), `memmove` / `memcmp` in the
+  C runtime (2.5% together, spread over many callers).
+- Not AVX-512 at all, seen in the same profile: the NVIDIA driver is 25% of the render thread (9.4% under `dq_alloc`
+  from `stage_set`), `GetWriteWatch` 3.8%, `exec_list`'s command read 2%.
+- `ODYSSEY_VK_PROF=1` itself cost 15% of the render thread here (`QueryPerformanceCounter` twice a draw stage): leave
+  it off when comparing frame rates. A long `ODYSSEY_HOST_INPUT` list costs too (parsed every frame, 2% at 600 entries).
+
 ## Tools
 
 - `tools/deck_dev.sh bench <name>`: sync, incremental build and a scripted run on the Deck (Gaming Mode with
@@ -145,7 +209,15 @@ On by default on every platform.
 - `tools/linux/deck/effects-route.txt`: a scripted route through Cap Kingdom full of effects.
 - Logs: `[display]` (what the screen showed), `[hitch]` (a slow frame broken down), `[shtime]` (shader builds over
   `ODYSSEY_LOG_SHADER_TIME` ms, with CPU time; held frames with the draw's target and blend), `[gate]` (core gate
-  waits), `ODYSSEY_GPUPROF_AT=<frame>` (GPU time per pass).
+  waits), `ODYSSEY_GPUPROF_AT=<frame>` (GPU time per pass). Without it, three frames in a row that wait over 60 ms
+  for the GPU profile the next frame by themselves (rows of 1 ms or more, twice a session; `ODYSSEY_GPUPROF_SLOW_MS`
+  for another threshold). Three more such frames switch depth read while bound to copies (NVIDIA copies from the start; as
+  `ODYSSEY_DEPTH_FEEDBACK_COPY=1`), three more after that turn off the splits after GPU writes to game memory
+  (`ODYSSEY_SPLIT_WRITES=0/1`: off / always on). Made for the Cap Kingdom Bowser flashback at 2-5 FPS on RTX 20/30/40
+  cards (2026-12-15/16, never slow here): an RTX 2060's profile put 380-440 ms a frame in its heat haze and fire, 9
+  draws that depth-test against the depth buffer they sample (0.05 ms on an RTX 4090).
+- `ODYSSEY_TEST_FOLLOW_CAPPY=<frame>` (game 1.0.0): from that frame, Mario is put next to Cappy while Cappy runs ahead
+  at the start of a new game, so Cappy's talk and the Bowser flashback play from a script (A presses advance the talk).
 - Sampling profiler (Linux): `ODYSSEY_SAMPLE_AT`, `ODYSSEY_SAMPLE_THREAD_NAME=render|present|<name>`,
   `ODYSSEY_SAMPLE_STACK=1`, then `tools/linux/deck/stacks.py` (names frames in the binary and the game library).
 - `ODYSSEY_DUMP_GLSL=<folder>`: every GLSL source compiled (not from the cache) - to diff the preparation against the

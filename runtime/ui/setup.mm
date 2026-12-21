@@ -29,8 +29,12 @@
 #include "imgui.h"
 #include "imgui_internal.h"  // (SetFocusID, NavCursorVisible: the start page's cursor)
 #include "theme.h"
+#include "ui_anim.h"
+#include "option_rows.h"
 #include "i18n.h"
 #include "backdrop.h"
+extern bool ui_text_busy(void);
+extern "C" void menu_sync_configure_window(void *win);
 
 #ifdef __APPLE__
 #import <Metal/Metal.h>
@@ -54,6 +58,7 @@ extern "C" {
 #include "../rt.h"
 #include "../switch2.h"
 #include "../settings.h"
+#include "../updater.h"
 #include "../version.h"
 #ifdef __APPLE__
 void *ui_metal_layer(void);
@@ -62,6 +67,8 @@ void *ui_metal_device(void);
 bool vk_frame_begin(const float clear[4]);
 void vk_frame_end(const char *shot_path);
 void *vk_frame_cmd(void);
+void vk_overlay_draw(void *cb);
+int vk_hdr_state(void);
 int vk_prepare_install(void (*progress)(int phase, int done, int total), volatile int *cancel);
 #endif
 void ui_window_init(void);
@@ -121,7 +128,7 @@ static void find_game(const std::string &dir, int depth, std::string &exefs, std
         std::string n = e->d_name;
         if (n[0] == '.') continue;
         std::string ext = ext_of(n);
-        if (package.empty() && (ext == ".xci" || ext == ".nsp")) package = dir + "/" + n;
+        if (package.empty() && (ext == ".xci" || ext == ".nsp" || ext == ".nsz" || ext == ".xcz")) package = dir + "/" + n;
         if (n != "StageData" && n != "ObjectData" && is_dir(dir + "/" + n)) sub.push_back(dir + "/" + n);
     }
     closedir(d);
@@ -184,17 +191,23 @@ static std::string g_notice;    // a problem with a choice, shown under it
 static int g_notice_row = -1;
 
 enum { ROW_GAME, ROW_UPDATE, ROW_KEYS, ROW_DEST };
-static bool game_is_package(const std::string &g) { std::string e = ext_of(g); return e == ".nsp" || e == ".xci"; }
+static bool game_is_package(const std::string &g) {
+    std::string e = ext_of(g);
+    return e == ".nsp" || e == ".xci" || e == ".nsz" || e == ".xcz";
+}
 
 static void choose_game(const std::string &p) {
     pthread_mutex_lock(&g_lock);
     g_pick_game = p;
     g_notice.clear(), g_notice_row = -1;
     std::string e = ext_of(p);
+#ifdef __APPLE__
     if (e == ".nsz" || e == ".xcz") {
-        g_notice = "Compressed NSZ / XCZ files can't be read: decompress it to an NSP / XCI first.", g_notice_row = ROW_GAME;
+        g_notice = "Compressed NSZ / XCZ files aren't supported on macOS yet: decompress it to an NSP / XCI first.", g_notice_row = ROW_GAME;
         g_pick_game.clear();
-    } else if (game_is_package(p) && g_keys.empty()) {
+    } else
+#endif
+    if (game_is_package(p) && g_keys.empty()) {
         g_keys = find_keys(p);
     }
     pthread_mutex_unlock(&g_lock);
@@ -330,6 +343,13 @@ static bool files_from_package(const std::string &root, const std::string &pkg, 
     set_step(u ? "Writing the game data with the update (checking every block)..." : "Writing the game data (checking every block)...");
     bool ok = u ? nxpkg_extract_romfs_patched(p, u, (root + "/romfs.bin").c_str(), data_progress, why, sizeof why)
                 : nxpkg_extract_romfs(p, (root + "/romfs.bin").c_str(), data_progress, why, sizeof why);
+    if (ok && (nxpkg_has_manual(u) || nxpkg_has_manual(p))) {
+        set_step("Extracting the Action Guide...");
+        char mwhy[256] = "";
+        NxPkg *mp = nxpkg_has_manual(u) ? u : p;
+        if (!nxpkg_extract_manual(mp, (root + "/manual").c_str(), mwhy, sizeof mwhy))
+            LOG("[setup] Action Guide extraction skipped: %s\n", mwhy);
+    }
     nxpkg_close(p), nxpkg_close(u);
     if (!ok) { fail("Reading the game file failed", why); return false; }
     set_step("Copying the videos...");
@@ -342,6 +362,67 @@ static bool files_from_package(const std::string &root, const std::string &pkg, 
     return true;
 }
 
+// ------------------------------------------------------------------ the Action Guide alone (#157, the menu's System tab)
+static std::atomic<int> g_man_state;  // setup_manual_status's
+static char g_man_why[400];
+static std::string g_man_pkg, g_man_keys;
+
+static void *manual_job(void *) {
+    char why[400] = "";
+    std::string pkg = g_man_pkg, keys = g_man_keys.empty() ? find_keys(g_man_pkg) : g_man_keys;
+    std::string dir = std::string(rt_data_root()) + "/extracted/manual";
+    bool ok = false;
+    if (keys.empty()) snprintf(why, sizeof why, "%s", tr("No prod.keys found next to that game file: choose them too."));
+    else {
+        // The guide is in the base game's package (the update's only patches it); a file can hold both.
+        NxPkg *p = nxpkg_open(pkg.c_str(), keys.c_str(), why, sizeof why);
+        if (!p || !nxpkg_has_manual(p)) {
+            char why2[400] = "";
+            if (NxPkg *u = nxpkg_open_update(pkg.c_str(), keys.c_str(), why2, sizeof why2)) {
+                if (nxpkg_has_manual(u)) nxpkg_close(p), p = u;
+                else nxpkg_close(u);
+            }
+        }
+        if (p && nxpkg_has_manual(p)) {
+            mkdir((std::string(rt_data_root()) + "/extracted").c_str(), 0755);
+            ok = nxpkg_extract_manual(p, dir.c_str(), why, sizeof why);
+        } else if (p) snprintf(why, sizeof why, "%s", tr("That game file has no Action Guide in it. Choose the base game's file "
+                                                         "(an update doesn't hold it). Some copies leave it out."));
+        nxpkg_close(p);
+    }
+    LOG("[setup] Action Guide from %s: %s\n", pkg.c_str(), ok ? "added" : why);
+    snprintf(g_man_why, sizeof g_man_why, "%s", ok ? "" : why);
+    g_man_state = ok ? 2 : -1;
+    return NULL;
+}
+
+extern "C" bool setup_manual_add(const char *package, const char *keys) {
+    int s = g_man_state.load();
+    if (s == 1 || !package || !*package) return false;
+    g_man_pkg = package, g_man_keys = keys ? keys : "";
+    g_man_state = 1;
+    pthread_t t;
+    if (pthread_create(&t, NULL, manual_job, NULL) != 0) { g_man_state = -1; return false; }
+    pthread_detach(t);
+    return true;
+}
+
+extern "C" int setup_manual_status(char *why, size_t why_size) {
+    int s = g_man_state.load();
+    if (why && why_size) snprintf(why, why_size, "%s", s == -1 ? g_man_why : "");
+    return s;
+}
+
+extern "C" bool setup_manual_installed(void) {
+    return file_exists(std::string(rt_data_root()) + "/extracted/manual/html-document/htmlcontents.htdocs/js/index.js");
+}
+
+extern "C" const char *setup_manual_find_keys(const char *package) {
+    static std::string k;
+    k = package && *package ? find_keys(package) : "";
+    return k.c_str();
+}
+
 // The game files from an extracted folder (exefs + romfs), as before.
 static bool files_from_folder(const std::string &root, const std::string &src) {
     set_step("Looking for the game files...");
@@ -350,9 +431,9 @@ static bool files_from_folder(const std::string &root, const std::string &src) {
     find_game(src, 0, exefs, romfs, package);
     LOG("[setup] exefs: %s, romfs: %s\n", exefs.empty() ? "(none)" : exefs.c_str(), romfs.empty() ? "(none)" : romfs.c_str());
     if (exefs.empty() || romfs.empty()) {
-        if (!package.empty()) fail("That folder holds a game file", "Choose the NSP or XCI file itself (NSP / XCI file), with your prod.keys.");
+        if (!package.empty()) fail("That folder holds a game file", "Choose the NSP, XCI, NSZ, or XCZ file itself (Game file), with your prod.keys.");
         else if (g_scan_errno == EPERM || g_scan_errno == EACCES) fail("No access to that folder", "Copy the game files to a folder you own and choose that.");
-        else fail("No game files found there", "Choose your NSP or XCI file, or the folder with the extracted game (exefs and romfs).");
+        else fail("No game files found there", "Choose your NSP / XCI / NSZ / XCZ file, or the folder with the extracted game (exefs and romfs).");
         return false;
     }
     if (loader_peek_game((exefs + "/main").c_str()) != GAME_ODYSSEY) {
@@ -433,6 +514,15 @@ static void *work(void *) {
             fail("The game code builder can't run", "Its compiler (zig\\zig.exe) is probably damaged. Download the "
                  "release again, extract it with Windows' Extract All or 7-Zip, and check that your antivirus didn't "
                  "quarantine or change the zig folder.");
+        else if (strstr(why, "refused access (antivirus)"))  // (#244: gamebuild.c spawn_refused, three tries)
+            fail("The game code didn't build", "Windows refused the compiler access (zig\\zig.exe): usually an antivirus "
+                 "scanning or blocking it. Add the game's folder to your antivirus' exclusions (Windows Security: Virus & "
+                 "threat protection > Manage settings > Exclusions; also Controlled folder access, if it is on) and press "
+                 "Install again.");
+        else if (strstr(why, "the compiler crashed"))  // (#285: gamebuild.c compiler_crashed, three tries)
+            fail("The game code didn't build", "The compiler crashed three times on the same file: usually the PC's "
+                 "memory or an unstable CPU under full load (an overclock?), not free space. Try again; if it happens "
+                 "again, report it with SuperOdysseyRecomp.log.");
         else
             fail("The game code didn't build", "Make sure there's about 2 GB free and try again. If it happens again, "
                  "report it with SuperOdysseyRecomp.log.");
@@ -853,9 +943,79 @@ static void crash_notice(float scale, float w) {
     if (dismiss) g_crash_notice = false;
 }
 
+// A low-end PC's first start (runtime/settings.c settings_low_end): which lighter settings were chosen, until dismissed
+static bool g_low_end_dismissed;
+static bool low_end_shown(void) { return !g_low_end_dismissed && settings_low_end_note()[0]; }
+static void low_end_notice(float scale, float w) {
+    if (!low_end_shown()) return;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    float in = 20 * scale;
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + in, p0.y + in * 0.8f));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(p0.x + w - in);
+    ImGui::TextColored(kAccentV, "%s", tr("LIGHTER SETTINGS FOR THIS PC"));
+    ImGui::TextWrapped("%s", settings_low_end_note());
+    ImGui::Dummy(ImVec2(0, 4 * scale));
+    bool dismiss = small_button("OK", scale);
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+    float y1 = ImGui::GetItemRectMax().y + in * 0.8f;
+    dl->ChannelsSetCurrent(0);
+    dl->AddRectFilled(p0, ImVec2(p0.x + w, y1), theme_u32(kSidebarV), 14 * scale);
+    dl->AddRect(p0, ImVec2(p0.x + w, y1), theme_u32(kAccentV, 0.6f), 14 * scale, 0, fmaxf(1, 1.5f * scale));
+    dl->ChannelsMerge();
+    ImGui::SetCursorScreenPos(ImVec2(p0.x, y1 + 14 * scale));
+    ImGui::Dummy(ImVec2(w, 0));
+    if (dismiss) g_low_end_dismissed = true;
+}
+
+static bool update_notice_shown(const UpdStatus *us) {
+    return us->state == UPD_AVAILABLE || us->state == UPD_DOWNLOADING || us->state == UPD_READY;
+}
+static void update_notice(float scale, float w, const UpdStatus *us) {
+    if (!update_notice_shown(us)) return;
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    float in = 20 * scale;
+    dl->ChannelsSplit(2);
+    dl->ChannelsSetCurrent(1);
+    ImGui::SetCursorScreenPos(ImVec2(p0.x + in, p0.y + in * 0.8f));
+    ImGui::BeginGroup();
+    ImGui::PushTextWrapPos(p0.x + w - in);
+    if (us->state == UPD_READY) {
+        ImGui::TextColored(kGoldV, "%s", tr("UPDATE READY"));
+        ImGui::TextWrapped("%s %s — %s", tr("Installed"), us->latest[0] ? us->latest : tr("new version"),
+                           tr("restart to play the updated version."));
+        ImGui::Dummy(ImVec2(0, 4 * scale));
+        if (small_button("Restart now", scale)) updater_restart();
+    } else if (us->state == UPD_DOWNLOADING) {
+        ImGui::TextColored(kGoldV, "%s", tr("INSTALLING UPDATE"));
+        ImGui::TextWrapped("%s %s (%.0f%%)...", tr("Downloading"), us->latest[0] ? us->latest : "", us->progress * 100.0f);
+    } else {
+        ImGui::TextColored(kGoldV, "%s", tr("UPDATE AVAILABLE"));
+        ImGui::TextWrapped("%s %s %s %s.", tr("Version"), us->latest[0] ? us->latest : "?", tr("is available. You have"), APP_VERSION);
+        ImGui::Dummy(ImVec2(0, 4 * scale));
+        if (us->can_install && small_button("Install update", scale)) updater_install();
+    }
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+    float y1 = ImGui::GetItemRectMax().y + in * 0.8f;
+    dl->ChannelsSetCurrent(0);
+    dl->AddRectFilled(p0, ImVec2(p0.x + w, y1), theme_u32(kSidebarV), 14 * scale);
+    dl->AddRect(p0, ImVec2(p0.x + w, y1), theme_u32(kGoldV, 0.7f), 14 * scale, 0, fmaxf(1, 1.5f * scale));
+    dl->ChannelsMerge();
+    ImGui::SetCursorScreenPos(ImVec2(p0.x, y1 + 14 * scale));
+    ImGui::Dummy(ImVec2(w, 0));
+}
+
 static bool g_cfg_settings;      // the Settings view (else Home)
 static int g_cfg_focus = 1;      // put the cursor on Play (1) / Settings (2) next frame; 0: leave it
 static void home_view(float scale, ImFont *big, ImVec2 c0, float cardw, float cardh, float pad) {
+    UpdStatus us;
+    updater_status(&us);
     float hint_h = menu_hint_bar_height(scale);
     float colw = fminf(560 * scale, cardw * 0.42f), bw = colw;
     float bh = ImGui::GetFontSize() + 2 * 14 * scale;
@@ -869,7 +1029,9 @@ static void home_view(float scale, ImFont *big, ImVec2 c0, float cardw, float ca
     ImGui::SetCursorScreenPos(ImVec2(c0.x + pad * 1.6f, y0));
     ImGui::BeginGroup();
     ImGui::PushFont(big);
-    if (accent_button("Play", scale, true, ImVec2(bw, bh * 1.35f))) g_config_result = 1;
+    bool upd_busy = us.state == UPD_DOWNLOADING;
+    const char *play_label = us.state == UPD_READY ? "Restart & Play" : upd_busy ? "Updating..." : "Play";
+    if (accent_button(play_label, scale, !upd_busy, ImVec2(bw, bh * 1.35f))) g_config_result = 1;
     ImGui::PopFont();
     if (g_cfg_focus == 1) { ImGui::SetFocusID(ImGui::GetItemID(), ImGui::GetCurrentWindow()); ImGui::SetNavCursorVisible(true); g_cfg_focus = 0; }
     ImGui::Dummy(ImVec2(0, 6 * scale));
@@ -905,9 +1067,11 @@ static void home_view(float scale, ImFont *big, ImVec2 c0, float cardw, float ca
     // the right column: the settings that matter most, at a glance (Settings changes them)
     float rx = c0.x + pad * 1.6f + colw + pad * 2.2f, rw = c0.x + cardw - pad * 1.6f - rx;
     if (rw > 260 * scale) {
-        ImGui::SetCursorScreenPos(ImVec2(rx, g_crash_notice ? fminf(y0, c0.y + pad * 3.2f) : y0));
+        ImGui::SetCursorScreenPos(ImVec2(rx, g_crash_notice || low_end_shown() || update_notice_shown(&us) ? fminf(y0, c0.y + pad * 3.2f) : y0));
         ImGui::BeginGroup();
         crash_notice(scale, rw);
+        update_notice(scale, rw, &us);
+        low_end_notice(scale, rw);
         ImDrawList *dl = ImGui::GetWindowDrawList();
         ImVec2 b0 = ImGui::GetCursorScreenPos();
         float lh = ImGui::GetFontSize() * 1.75f;
@@ -968,7 +1132,8 @@ static bool g_restore_auto;      // (tests: Restore pressed)
 static char g_restore_note[640];  // the line after a reset, under the buttons
 static void restore_dialog(float scale) {
     if (!g_restore_dialog) return;
-    const char *title = "Restore defaults?###restore-defaults";
+    char title[128];
+    snprintf(title, sizeof title, "%s###restore-defaults", tr("Restore defaults?"));
     if (!ImGui::IsPopupOpen(title)) ImGui::OpenPopup(title);
     ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(fminf(ImGui::GetIO().DisplaySize.x * 0.9f, 900 * scale), 0), ImGuiCond_Always);
@@ -1024,7 +1189,7 @@ static void config_page(float scale, ImFont *font, ImFont *big) {
         theme_logo(ImGui::GetWindowDrawList(), ImVec2(lp.x, lp.y + lh * 0.5f - sz * 0.55f), sz, IM_COL32(59, 196, 90, 255), 0);
         ImGui::Dummy(ImVec2(sz, lh));
         ImGui::SameLine(0, lh * 0.4f);
-        ImGui::TextUnformatted(g_configure ? "Super Odyssey Configuration" : g_cfg_settings ? tr("Settings") : RT_APP_NAME);
+        ImGui::TextUnformatted(g_configure ? tr("Super Odyssey Configuration") : g_cfg_settings ? tr("Settings") : RT_APP_NAME);
     }
     ImGui::PopFont();
     ImGui::SameLine(0, 14 * scale);
@@ -1075,7 +1240,11 @@ static void config_page(float scale, ImFont *font, ImFont *big) {
         if (g_configure) {  // (the configuration program: saved and closed; no game, no Home)
             if (accent_button("Save and close", scale)) g_config_result = 2;
         } else {
-            if (accent_button("Play", scale)) g_config_result = 1;
+            UpdStatus us;
+            updater_status(&us);
+            bool upd_busy = us.state == UPD_DOWNLOADING;
+            const char *play_label = us.state == UPD_READY ? "Restart & Play" : upd_busy ? "Updating..." : "Play";
+            if (accent_button(play_label, scale, !upd_busy)) g_config_result = 1;
             ImGui::SameLine(0, 14 * scale);
             if (plain_button("Back", scale)) { g_cfg_settings = false; g_cfg_focus = 2; }
         }
@@ -1090,13 +1259,19 @@ static void config_page(float scale, ImFont *font, ImFont *big) {
         ImGui::BeginGroup();
         menu_hint_bar(scale, 1);
         ImGui::EndGroup();
-        // B / Esc: in a page, back to the sidebar; on the sidebar, back to Home
-        if (!any_popup && (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
+        // B / Esc: in a page, back to the sidebar; on the sidebar, back to Home (ignore when closing dropdown or text)
+        if (!any_popup && !opt_dropdown_recent() && !ui_text_busy() &&
+            (ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false) || ImGui::IsKeyPressed(ImGuiKey_Escape, false))) {
             if (!menu_sidebar_focused() && ImGui::GetCurrentContext()->NavCursorVisible) menu_focus_sidebar();
             else if (!g_configure) { g_cfg_settings = false; g_cfg_focus = 2; }
         }
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) && !g_configure) g_config_result = 1;
+    if (ImGui::IsKeyPressed(ImGuiKey_GamepadStart, false) && !g_configure) {
+        UpdStatus us;
+        updater_status(&us);
+        if (us.state != UPD_DOWNLOADING) g_config_result = 1;
+    }
+    ui_toast_draw(scale);
     ImGui::PopFont();
     ImGui::End();
 }
@@ -1123,9 +1298,7 @@ static void page_frame(SDL_Window *w, const char *shot) {
 #else
     static const float bgc[4] = {0, 0, 0, 1};
     if (vk_frame_begin(bgc)) {
-        int pw, ph;
-        SDL_GetWindowSizeInPixels(w, &pw, &ph);
-        menu_render(vk_frame_cmd(), (uint32_t)pw, (uint32_t)ph);
+        vk_overlay_draw(vk_frame_cmd());
         vk_frame_end(shot);
     } else {
         SDL_Delay(16);
@@ -1159,6 +1332,9 @@ bool config_run(void) {
     // file, so the default - shown - always won and unticking it did nothing, on every platform: issue #74, owner's
     // Steam Deck 2026-11-16)
     settings_load();
+    // Snapshot Vulkan / SDL-init settings at Start Screen entry so changing any of them before Play
+    // cleanly re-execs with ODYSSEY_NO_CONFIG=1 instead of silently ignoring them until the next launch.
+    Settings cfg_start_snap = g_settings;
     const char *force = getenv("ODYSSEY_CONFIG");  // (1: shown even when turned off; 0: never)
 #ifndef __APPLE__
     bool prep_due = vk_prepare_due();  // (shown for that even when the page is turned off: no window of its own)
@@ -1228,6 +1404,7 @@ bool config_run(void) {
             }
         }
         menu_apply_window_requests(w);
+        menu_sync_configure_window(w);
         {   // the display's refresh for Frame rate: Match display (the game's renderer keeps it current later)
             SDL_DisplayID d = SDL_GetDisplayForWindow(w);
             const SDL_DisplayMode *m = d ? SDL_GetCurrentDisplayMode(d) : NULL;
@@ -1309,6 +1486,29 @@ bool config_run(void) {
     g_config = false;
     menu_setup_mode(false);
     settings_save();
+    // Clear any cached start-of-run latches (aniso, handheld, online, player_name, game_dynres) that were
+    // read while rendering Settings on the Start Screen so edits made before Play take effect immediately.
+    settings_reset_latched();
+    if (result == 1) {
+        UpdStatus us;
+        updater_status(&us);
+        if (us.state == UPD_READY) {
+            LOG("[config] update installed — restarting into the new version\n");
+            updater_restart();
+        }
+        bool init_changed =
+            strcmp(cfg_start_snap.gpu, g_settings.gpu) != 0 ||
+            cfg_start_snap.low_latency != g_settings.low_latency ||
+            (cfg_start_snap.frame_gen == FG_DLSS) != (g_settings.frame_gen == FG_DLSS) ||
+            cfg_start_snap.low_gpu_memory != g_settings.low_gpu_memory ||
+            cfg_start_snap.record_thread != g_settings.record_thread ||
+            cfg_start_snap.menu_language != g_settings.menu_language ||
+            cfg_start_snap.switch2 != g_settings.switch2;
+        if (init_changed && !shot) {
+            LOG("[config] start-up setting changed on Start Screen — restarting straight into the game\n");
+            g_prepared_here = true;
+        }
+    }
     LOG("[config] %s\n", result == 1 ? "play" : "exit");
     if (result == 1) restart_after_prep();
     return result == 1;
@@ -1374,14 +1574,14 @@ void setup_draw(float scale, void *font_v, void *font_big_v) {
         ImVec2 p = ImGui::GetCursorScreenPos();
         float h = 14 * scale;
         ImDrawList *dl = ImGui::GetWindowDrawList();
-        dl->AddRectFilled(p, ImVec2(p.x + colw, p.y + h), theme_u32(kSurfaceV), 4 * scale);
-        dl->AddRectFilled(p, ImVec2(p.x + colw * fminf(fmaxf(f, 0), 1), p.y + h), theme_u32(kTextV, 0.85f), 4 * scale);
+        dl->AddRectFilled(p, ImVec2(p.x + colw, p.y + h), theme_u32(kBoxV), 4 * scale);
+        dl->AddRectFilled(p, ImVec2(p.x + colw * fminf(fmaxf(f, 0), 1), p.y + h), theme_u32(kAccentV), 4 * scale);
         ImGui::Dummy(ImVec2(colw, h));
         ImGui::Dummy(ImVec2(0, 8 * scale));
         char line[240];
         double secs = (double)(plat_now_ns() - g_t0) / 1e9;
         int left = f > 0.04f ? (int)ceil(secs * (1 - f) / f / 60) : 0;
-        if (left > 0) snprintf(line, sizeof line, tr("%s   %.0f%%   about %d min left"), tr(step.c_str()), f * 100, left);
+        if (left > 0) snprintf(line, sizeof line, tr_fmt("%s   %.0f%%   about %d min left"), tr(step.c_str()), f * 100, left);
         else snprintf(line, sizeof line, "%s   %.0f%%", tr(step.c_str()), f * 100);
         ImGui::TextUnformatted(line);
         ImGui::Dummy(ImVec2(0, 18 * scale));
@@ -1421,18 +1621,18 @@ void setup_draw(float scale, void *font_v, void *font_big_v) {
             ImGui::SetWindowFontScale(1);
             ImGui::PopStyleColor();
         } else {
-        row("1. Your game: Super Mario Odyssey", game, "An NSP or XCI dumped from your console, or the extracted folder",
+        row("1. Your game: Super Mario Odyssey", game, "An NSP, XCI, NSZ, or XCZ dumped from your console, or the extracted folder",
             textw, scale, ROW_GAME, notice, notice_row);
         if (update_supported())
-            row("2. Update 1.4.1 (optional)", update, pkg ? "The 1.4.1 update dumped from your console, as an NSP"
-                                                            : "For an NSP or XCI game file", textw, scale,
+            row("2. Update 1.4.1 (optional)", update, pkg ? "The 1.4.1 update dumped from your console, as an NSP or NSZ"
+                                                            : "For an NSP, XCI, NSZ, or XCZ game file", textw, scale,
                 ROW_UPDATE, notice, notice_row, !pkg);
         else
             row("2. Update 1.4.1", "", "Not supported yet - planned for a later version", textw, scale, ROW_UPDATE, notice, notice_row, true);
         if (pkg || !keys.empty())
             row("3. prod.keys", keys, "The prod.keys dumped from your own console", textw, scale, ROW_KEYS, notice, notice_row);
         else
-            row("3. prod.keys", "", "Only needed for an NSP or XCI file", textw, scale, ROW_KEYS, notice, notice_row, true);
+            row("3. prod.keys", "", "Only needed for an NSP, XCI, NSZ, or XCZ file", textw, scale, ROW_KEYS, notice, notice_row, true);
         row("4. Install the game to", dest, "", textw, scale, ROW_DEST, notice, notice_row);
         ImGui::Dummy(ImVec2(0, 16 * scale));
         bool ready = !game.empty() && (!pkg || !keys.empty());
@@ -1508,7 +1708,11 @@ bool setup_run(const char *root) {
         bool busy = g_state.load() == ST_BUSY;
         switch (busy ? (int)DLG_NONE : g_want_dialog.exchange(DLG_NONE)) {
         case DLG_GAME_FILE: {
+#ifdef __APPLE__
             static const SDL_DialogFileFilter f[] = {{"Switch game file (NSP, XCI)", "nsp;xci"}};
+#else
+            static const SDL_DialogFileFilter f[] = {{"Switch game file (NSP, XCI, NSZ, XCZ)", "nsp;xci;nsz;xcz"}};
+#endif
             SDL_ShowOpenFileDialog(picked_game, NULL, w, f, 1, NULL, false);
             break;
         }
@@ -1520,7 +1724,11 @@ bool setup_run(const char *root) {
         }
         case DLG_DEST: SDL_ShowOpenFolderDialog(picked_dest, NULL, w, g_here.c_str(), false); break;
         case DLG_UPDATE: {
+#ifdef __APPLE__
             static const SDL_DialogFileFilter f[] = {{"Update (NSP)", "nsp"}};
+#else
+            static const SDL_DialogFileFilter f[] = {{"Update (NSP, NSZ)", "nsp;nsz"}};
+#endif
             SDL_ShowOpenFileDialog(picked_update, NULL, w, f, 1, NULL, false);
             break;
         }
@@ -1576,11 +1784,10 @@ bool setup_run(const char *root) {
             }
         }
 #else
-        static const float bgc[4] = {92 / 255.0f, 148 / 255.0f, 238 / 255.0f, 1};
-        if (vk_frame_begin(bgc)) {
-            int pw, ph;
-            SDL_GetWindowSizeInPixels(w, &pw, &ph);
-            menu_render(vk_frame_cmd(), (uint32_t)pw, (uint32_t)ph);
+        static const float bgc_sdr[4] = {92 / 255.0f, 148 / 255.0f, 238 / 255.0f, 1};
+        static const float bgc_hdr[4] = {0, 0, 0, 1};
+        if (vk_frame_begin(vk_hdr_state() == 2 ? bgc_hdr : bgc_sdr)) {
+            vk_overlay_draw(vk_frame_cmd());
             frame++;
             bool s = shot && frame == atol(shot);
             vk_frame_end(s ? "build/setup.png" : NULL);
@@ -1618,7 +1825,7 @@ extern "C" void configure_run(void) {
     LOG("[configure] the configuration program (%s)\n", settings_current_file());
     ui_window_init();
     SDL_Window *w = ui_window();
-    SDL_SetWindowTitle(w, "Super Odyssey Configuration");
+    SDL_SetWindowTitle(w, tr("Super Odyssey Configuration"));
     g_config_result = 0;
     g_config = true;
     g_cfg_settings = true, g_cfg_focus = 0;
@@ -1644,6 +1851,7 @@ extern "C" void configure_run(void) {
                 if (!input_motion_only_event(&e)) menu_handle_event(&e);
             }
         }
+        menu_sync_configure_window(w);
         {   // the display's refresh for Frame rate: Match display
             SDL_DisplayID d = SDL_GetDisplayForWindow(w);
             const SDL_DisplayMode *m = d ? SDL_GetCurrentDisplayMode(d) : NULL;

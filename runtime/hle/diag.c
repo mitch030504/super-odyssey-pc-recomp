@@ -123,7 +123,12 @@ void hle__ZN4sead6system4HaltEv(Cpu *c) {
     LOG("\n[diag] sead halt (x20 %#llx)\n", (unsigned long long)size);
     dump_heap_chain("x21", heap);
     if (heap >= GUEST_LO && heap < GUEST_HI) dump_exp_heap(c, heap);
-    report(c, "sead halt", 0, 0, 0, 0, 0, 0, 0);
+    // (the heap's name in the fatal line itself: a launcher shows only the log's last 2 KB, #270)
+    char what[160] = "sead halt";
+    if (heap >= GUEST_LO && heap < GUEST_HI && !(heap & 7) && LD64(heap) >= MAIN_BASE && LD64(heap) < SUBSDK0_BASE)
+        snprintf(what, sizeof what, "sead halt: heap \"%.60s\" has no room for %#llx bytes", gstr(LD64(heap + 0x28)),
+                 (unsigned long long)size);
+    report(c, what, 0, 0, 0, 0, 0, 0, 0);
 }
 // PrintStringImpl(text, length)
 void hle__ZN4sead6system15PrintStringImplEPKci(Cpu *c) {

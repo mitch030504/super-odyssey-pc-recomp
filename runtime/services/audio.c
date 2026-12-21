@@ -1,4 +1,5 @@
 // audren:u (audio renderer) and audout:u.
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -80,6 +81,7 @@ typedef struct {
     KEvent *event;
     uint32_t state;  // 0 started, 1 stopped
     pthread_mutex_t lock;
+    pthread_cond_t sync_cond;
     Voice *voice;
     ChanRes *chres;
     ChanState *chst;
@@ -98,6 +100,7 @@ typedef struct {
     // gives the game's audio thread its turn between two frames, as the DSP's fixed cadence does on the console
     _Atomic uint64_t updates;
     uint64_t signals;
+    uint64_t voice_starve;  // (render_frame -> renderer_tick: voice ran out of wave buffers mid-block)
 } Renderer;
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -180,7 +183,39 @@ static int decode_voice(Voice *v, int ch, ChanState *cs, int16_t *out, int need)
                     out[y + n] = pcm[s * v->chans + ch];
                 }
             } else if (v->fmt == 6 && coefs) {
-                for (; n < want; n++) out[y + n] = adpcm_next(data, wb->size, start + cs->offset + n, coefs, cs);
+                // Decode DSP ADPCM frame-by-frame (14 samples per 8-byte frame) instead of s/14 and s%14 per sample.
+                uint32_t s = start + (uint32_t)cs->offset;
+                uint32_t frame = s / 14, rem = s % 14;
+                int16_t h0 = cs->h0, h1 = cs->h1;
+                while (n < want) {
+                    uint64_t hdr = (uint64_t)frame * 8;
+                    if (hdr >= wb->size) {
+                        while (n < want) out[y + n++] = 0;
+                        break;
+                    }
+                    uint8_t ps = data[hdr];
+                    int shift = 2048 << (ps & 15);
+                    int ci = (ps >> 4) & 7;
+                    int c0 = coefs[ci * 2], c1 = coefs[ci * 2 + 1];
+                    uint32_t end_in_frame = 14;
+                    if (end_in_frame - rem > (uint32_t)(want - n)) end_in_frame = rem + (uint32_t)(want - n);
+                    for (uint32_t k = rem; k < end_in_frame; k++) {
+                        uint64_t boff = hdr + 1 + (k >> 1);
+                        if (boff >= wb->size) { out[y + n++] = 0; continue; }
+                        uint8_t b = data[boff];
+                        int nib = (k & 1) ? (int8_t)(b << 4) >> 4 : (int8_t)b >> 4;
+                        int val = (nib * shift + c0 * h0 + c1 * h1 + 1024) >> 11;
+                        if (val > 32767) val = 32767;
+                        else if (val < -32768) val = -32768;
+                        h1 = h0;
+                        h0 = (int16_t)val;
+                        out[y + n++] = h0;
+                    }
+                    frame++;
+                    rem = 0;
+                }
+                cs->h0 = h0;
+                cs->h1 = h1;
             } else if (v->fmt == 3) {  // PCM float
                 const float *pcm = (const float *)data;
                 uint64_t nsamp = wb->size / 4 / v->chans;
@@ -760,7 +795,10 @@ static void render_frame(Renderer *r, float *stereo, int nch) {
             memcpy(tmp, cs->hist, sizeof cs->hist);
             uint32_t clk_cons = cs->consumed;
             int got = decode_voice(v, c, cs, tmp + HIST, need);
-            if (got < need) memset(tmp + HIST + got, 0, (need - got) * 2);
+            if (got < need) {
+                memset(tmp + HIST + got, 0, (need - got) * 2);
+                if (got > 0 && c == 0 && !v->drop) r->voice_starve++;
+            }
             float pos = cs->fraction;
             for (uint32_t i = 0; i < N; i++, pos += ratio) {
                 int k = (int)pos;
@@ -866,9 +904,18 @@ static void render_frame(Renderer *r, float *stereo, int nch) {
             apply_effects(r, (int32_t)m, s);
             Mix *t = find_mix(r, s->dest);
             if (!t || t == s) continue;
+            // The game's own buses (menu > Sound): mix 3 is the music, and the sound effects and voices go through
+            // mix 1 -> mix 2 (seen in [audren] mix: mix 1 dest 2, mix 2 and mix 3 dest 0 on 1.0.0 and 1.4.1). Apply
+            // each slider once, on the edge from a top-level submix into the final mix 0: scaling both mix 1 and
+            // mix 2 would square the Sound effects & voices slider for everything routed through mix 1 (50% -> 25%).
+            float mix_gain = 1.0f;
+            if (depth[m] == 1) {
+                if (m == 3) mix_gain = g_settings.volume_music / 100.0f;
+                else if (m == 1 || m == 2) mix_gain = g_settings.volume_sfx / 100.0f;
+            }
             for (uint32_t i = 0; i < s->bufs; i++)
                 for (uint32_t j = 0; j < t->bufs; j++) {
-                    float g = s->volume * s->vol[i * MIXBUF_MAX + j];
+                    float g = s->volume * s->vol[i * MIXBUF_MAX + j] * mix_gain;
                     if (g == 0) continue;
                     float *src = s->buf + i * N, *o = t->buf + j * N;
                     for (uint32_t k = 0; k < N; k++) o[k] += src[k] * g;
@@ -955,7 +1002,7 @@ static void *renderer_tick(void *arg) {
     // went unscheduled for 17 - 49 ms now and then. With the clock-bounded wait below, three runs each: gaps 0 / 0 / 0
     // at this priority, 2 / 1 without (2026-11-17). ODYSSEY_AUDIO_PRIO=0: the normal priority.
     if (!getenv("ODYSSEY_AUDIO_PRIO") || atoi(getenv("ODYSSEY_AUDIO_PRIO"))) plat_thread_realtime((uint64_t)N * 1000000000ull / r->sample_rate);
-    uint64_t dry = 0, dry_total = 0, dry_t0 = 0, blocks = 0;
+    uint64_t dry = 0, dry_total = 0, dry_t0 = 0, blocks = 0, starve_win = 0;
     uint64_t w_sync = 0, w_lock = 0, w_mix = 0, w_gap = 0, last_put = 0, w_klock = 0;  // (the window's longest waits, ns)
     int period_bytes = 0;  // (one device period, as the game's samples: the queue grows by it - below)
     if (r->stream) {
@@ -1002,23 +1049,37 @@ static void *renderer_tick(void *arg) {
         // crackling of #83 / #84. ODYSSEY_AUDIO_SYNC_OLD=1: the 16 sleeps, as before (tests).
         static int sync_old = -1;
         if (sync_old < 0) sync_old = getenv("ODYSSEY_AUDIO_SYNC_OLD") != NULL;
+        uint64_t t_lock = 0;
         if (sync_old) {
             for (int i = 0; !nosync && !low && i < 16 && r->state == 0 && atomic_load(&r->updates) < r->signals && !r->quit; i++) {
                 struct timespec ts = {0, 250000};
                 nanosleep(&ts, NULL);
             }
+            t_lock = plat_now_ns();
+            pthread_mutex_lock(&r->lock);
         } else {
-            uint64_t until = t_sync + 4000000ull;
-            int floor_bytes = target - 2 * frame_bytes > frame_bytes ? target - 2 * frame_bytes : frame_bytes;  // (queue kept above this)
-            while (!nosync && !low && r->state == 0 && atomic_load(&r->updates) < r->signals && !r->quit && plat_now_ns() < until &&
-                   (!r->stream || SDL_GetAudioStreamQueued(r->stream) > floor_bytes))
-                SDL_DelayPrecise(200000);  // (0.2 ms, exact: SDL sleeps the bulk and spins the last part)
+            // Condvar wait signaled immediately by request_update() — eliminates the TIME_CRITICAL busy-spin (#209)
+            // that burned up to 80% of a CPU core waiting on the game's audio thread during loads.
+            int floor_bytes = target - 2 * frame_bytes > frame_bytes ? target - 2 * frame_bytes : frame_bytes;
+            pthread_mutex_lock(&r->lock);
+            if (!nosync && !low && r->state == 0 && atomic_load(&r->updates) < r->signals && !r->quit &&
+                (!r->stream || SDL_GetAudioStreamQueued(r->stream) > floor_bytes)) {
+                struct timespec ts;
+                clock_gettime(CLOCK_REALTIME, &ts);
+                ts.tv_nsec += 4000000;
+                if (ts.tv_nsec >= 1000000000) { ts.tv_sec++; ts.tv_nsec -= 1000000000; }
+                while (r->state == 0 && atomic_load(&r->updates) < r->signals && !r->quit &&
+                       (!r->stream || SDL_GetAudioStreamQueued(r->stream) > floor_bytes)) {
+                    if (pthread_cond_timedwait(&r->sync_cond, &r->lock, &ts) == ETIMEDOUT) break;
+                }
+            }
+            t_lock = plat_now_ns();
         }
-        uint64_t t_lock = plat_now_ns();
-        pthread_mutex_lock(&r->lock);
         uint64_t t_mix = plat_now_ns();
         if (r->state == 0) {
+            uint64_t vs0 = r->voice_starve;
             render_frame(r, out, nch);
+            if (r->voice_starve > vs0 && blocks > 200) starve_win += r->voice_starve - vs0;
             r->elapsed_frames++;
         } else {
             memset(out, 0, frame_bytes);
@@ -1049,13 +1110,13 @@ static void *renderer_tick(void *arg) {
                 // never runs dry keeps the short queue. ODYSSEY_AUDIO_GROW=0: fixed, as before.
                 static int grow = -1;
                 if (grow < 0) grow = !getenv("ODYSSEY_AUDIO_GROW") || atoi(getenv("ODYSSEY_AUDIO_GROW"));
-                if (grow && dry >= 3 && period_bytes > 0 && periods < 6) {
+                if (grow && (dry >= 3 || starve_win >= 8) && period_bytes > 0 && periods < 6) {
                     periods++;
                     target += period_bytes;
-                    LOG("[audren] the sound ran dry %llu times: queue now %d device periods (%d samples)\n", (unsigned long long)dry,
-                        periods, target / (nch * (int)sizeof(float)));
+                    LOG("[audren] audio underrun (dry %llu, voice starve %llu): queue now %d device periods (%d samples)\n",
+                        (unsigned long long)dry, (unsigned long long)starve_win, periods, target / (nch * (int)sizeof(float)));
                 }
-                dry = 0, dry_t0 = tnow, w_sync = w_lock = w_mix = w_gap = w_klock = 0;
+                dry = 0, starve_win = 0, dry_t0 = tnow, w_sync = w_lock = w_mix = w_gap = w_klock = 0;
             }
             apply_gain(r->stream);
             SDL_PutAudioStreamData(r->stream, out, frame_bytes);
@@ -1216,7 +1277,6 @@ static void update_mix(Renderer *r, const uint8_t *p, int id) {
 
 // RequestUpdate: input is an UpdateDataHeader + sections; write a matching output.
 static void request_update(Renderer *r, IpcReq *req, IpcResp *resp) {
-    atomic_fetch_add(&r->updates, 1);
     IpcBuf *in = in_buf(req, 0), *out = out_buf(req, 0);
     if (!in || !out || !in->size || !out->size) return;
     const uint8_t *ip = (const uint8_t *)(uintptr_t)in->addr;
@@ -1337,6 +1397,8 @@ static void request_update(Renderer *r, IpcReq *req, IpcResp *resp) {
         }
     }
     uint64_t elapsed = r->elapsed_frames;
+    atomic_fetch_add(&r->updates, 1);
+    pthread_cond_signal(&r->sync_cond);
     {
         uint64_t held = plat_now_ns() - t_held, m = atomic_load(&g_update_hold_max);
         while (held > m && !atomic_compare_exchange_weak(&g_update_hold_max, &m, held)) {}
@@ -1433,6 +1495,7 @@ SERVICE("audren:u", audren_u) {
         if (r->voices > 1024) r->voices = 1024;
         r->nmix = r->submixes + 1;
         pthread_mutex_init(&r->lock, NULL);
+        pthread_cond_init(&r->sync_cond, NULL);
         r->voice = calloc(r->voices, sizeof(Voice));
         r->chres = calloc(r->voices, sizeof(ChanRes));
         r->chst = calloc(r->voices, sizeof(ChanState));
@@ -1492,7 +1555,10 @@ static void audio_track(Renderer *r, AudioOut *a) {
 // Quit and join one thread once (audio_stop_threads, audio_reset, audout_close). The mixer and audout threads check
 // quit at least once a millisecond and between mixing blocks: a join never waits out a long sleep.
 static void renderer_stop(Renderer *r) {
+    pthread_mutex_lock(&r->lock);
     r->quit = true;
+    pthread_cond_broadcast(&r->sync_cond);
+    pthread_mutex_unlock(&r->lock);
     if (!r->joined) { pthread_join(r->thread, NULL); r->joined = true; }
 }
 static void audout_stop(AudioOut *a) {

@@ -114,6 +114,35 @@ void odyssey_coop_set_tutorial(Cpu *c, GuestFn original_function) {
     tutorial_layout = previous;
 }
 
+// The game in two-player mode exactly while Cappy has a controller. In a one-player game both controller ports are
+// Mario's, so a controller picked for Cappy in Controls went on moving Mario (#286): the game's own switch
+// goes with the choice - what the pause menu's Two Players / One Player runs: ControllerAppletFunction::
+// connectControllerSeparatePlay / SinglePlay (each port its own player, or one for all), then
+// rs::changeSeparatePlayMode. The scene's pause menu (+0x180) has the state that does it (+0x60) with the controller
+// system the first one takes (+0x20), the same in 1.0.0 and 1.4.1.
+// Each update of a stage scene, from StageScene::control.
+void odyssey_coop_scene(Cpu *c, uint64_t scene, uint64_t holder) {
+    bool v141 = loader_main_is_v141();
+    int want = input_cappy_players_wanted();
+    if (!want || !scene || !holder) return;
+    bool two = *(uint8_t *)(uintptr_t)(holder + (v141 ? 0x255 : 0x245)) != 0;  // (GameDataHolder: rs::isSeparatePlay)
+    if (two == (want == 2)) return;
+    uint64_t pause = *(uint64_t *)(uintptr_t)(scene + 0x180), start = pause ? *(uint64_t *)(uintptr_t)(pause + 0x60) : 0;
+    uint64_t pads = start && *(uint64_t *)(uintptr_t)(start + 0x18) == pause ? *(uint64_t *)(uintptr_t)(start + 0x20) : 0;
+    static bool told;
+    if (!pads) { if (!told) told = true, LOG("[coop] this scene has no pause menu: one / two players as it is\n"); return; }
+    LOG("[coop] Cappy's controller %s: the game goes to %s\n", want == 2 ? "is there" : "was taken away", want == 2 ? "two players" : "one player");
+    Cpu saved = *c;
+    c->sp = (c->sp - 0x400) & ~0xFull;
+    c->x[0] = pads;
+    guest_call(c, want == 2 ? (v141 ? 0x700051f410ull : 0x70005775d0ull) : (v141 ? 0x700051f2d0ull : 0x700057749cull));
+    if (c->x[0] & 1) {
+        c->x[0] = scene, c->x[1] = want == 2;
+        guest_call(c, v141 ? 0x700051d140ull : 0x7000575b18ull);
+    }
+    *c = saved;
+}
+
 void odyssey_coop_boot(void) {
     bool v141 = loader_main_is_v141();
     uint64_t near = v141 ? 0x700068fe30ull : 0x700091ddecull;

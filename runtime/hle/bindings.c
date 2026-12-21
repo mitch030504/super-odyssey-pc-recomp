@@ -28,6 +28,17 @@ _Static_assert(PADB_LTRIGGER == SDL_GAMEPAD_BUTTON_COUNT, "trigger pseudo-button
 static const int16_t k_def_pad[BIND_PAD_COUNT] = DEF_PAD, k_def_key[BIND_KEY_COUNT] = DEF_KEY;
 int16_t g_bind_pad[BIND_PAD_COUNT] = DEF_PAD, g_bind_key[BIND_KEY_COUNT] = DEF_KEY;
 
+// A button's key in the game's menus (#130): there the left and right mouse buttons are confirm and back, so a button
+// bound to one of them for play (Mouse Left on Y: the map's Lists) takes its default key instead - unless that key is
+// bound to something else. -1: none.
+int bind_menu_key(int slot) {
+    int sc = g_bind_key[slot];
+    if (slot == BIND_A || slot == BIND_B || (sc != BIND_MOUSE_LEFT && sc != BIND_MOUSE_RIGHT)) return sc;
+    int def = k_def_key[slot];
+    for (int i = 0; i < BIND_KEY_COUNT; i++) if (g_bind_key[i] == def) return -1;
+    return def;
+}
+
 static const char *const k_ini[BIND_KEY_COUNT] = {
     "a", "b", "x", "y", "lstick", "rstick", "l", "r", "zl", "zr", "plus", "minus", "left", "up", "right", "down",
     "ls_up", "ls_down", "ls_left", "ls_right", "rs_up", "rs_down", "rs_left", "rs_right",
@@ -120,6 +131,7 @@ int bind_prompt_host(int slot) { return slot >= 0 && slot < BIND_PAD_COUNT ? g_b
 
 // ------------------------------------------------------------------ capture
 static _Atomic int cap_dev = -1, cap_slot = -1;
+static _Atomic float none_x, none_y, none_w, none_h;  // (where the menu last drew the waiting binding's None)
 static _Atomic uint64_t cap_deadline;
 static _Atomic int res_kind, res_dev, res_slot, res_other, res_serial;
 
@@ -163,6 +175,7 @@ void bind_capture_begin(int dev, int slot) {
     if (slot < 0 || slot >= (dev >= BIND_DEV_ACT_PAD ? BIND_ACT_COUNT : dev == BIND_DEV_PAD ? BIND_PAD_COUNT : BIND_KEY_COUNT)) return;
     cap_deadline = SDL_GetTicks() + BIND_CAPTURE_MS;
     cap_slot = slot;
+    none_w = 0;
     cap_dev = dev;
 }
 
@@ -189,6 +202,19 @@ int bind_last_result(int *dev, int *slot, int *other, int *serial) {
     return res_kind;
 }
 
+static const char *host_ini(int dev, int host) { return dev == BIND_DEV_PAD && host >= 0 ? k_pad_ini[host] : dev == BIND_DEV_PAD || !host ? "none" : bind_key_label(host); }
+
+void bind_capture_clear(void) {
+    int dev = cap_dev, slot = cap_slot;
+    if (dev < 0) return;
+    cap_dev = -1;
+    if (dev >= BIND_DEV_ACT_PAD) { assign_action(dev == BIND_DEV_ACT_PAD, slot, dev == BIND_DEV_ACT_PAD ? -1 : 0); return; }
+    if (dev == BIND_DEV_PAD) g_bind_pad[slot] = -1;
+    else g_bind_key[slot] = 0;
+    LOG("[input] %s %s -> none\n", dev == BIND_DEV_PAD ? "controller" : "keyboard", k_names[slot]);
+    result(1, dev, slot, -1);
+}
+
 // Bind `host` to `slot`; an input already on `host` takes the slot's old binding (swap).
 static void assign(int dev, int slot, int host) {
     int16_t *t = dev == BIND_DEV_PAD ? g_bind_pad : g_bind_key;
@@ -197,15 +223,27 @@ static void assign(int dev, int slot, int host) {
         if (i != slot && t[i] == host) { other = i; t[i] = t[slot]; }
     t[slot] = (int16_t)host;
     LOG("[input] %s %s -> %s%s%s%s\n", dev == BIND_DEV_PAD ? "controller" : "keyboard", k_names[slot],
-        dev == BIND_DEV_PAD ? k_pad_ini[host] : bind_key_label(host), other >= 0 ? " (swapped with " : "",
+        host_ini(dev, host), other >= 0 ? " (swapped with " : "",
         other >= 0 ? k_names[other] : "", other >= 0 ? ")" : "");
-    if (other >= 0) LOG("[input]   %s -> %s\n", k_names[other], dev == BIND_DEV_PAD ? k_pad_ini[t[other]] : bind_key_label(t[other]));
+    if (other >= 0) LOG("[input]   %s -> %s\n", k_names[other], host_ini(dev, t[other]));
     result(other >= 0 ? 2 : 1, dev, slot, other);
 }
+
+void bind_slot_reset(int dev, int slot) {
+    static const int act_key[BIND_ACT_COUNT] = {  // (settings.c's defaults; their buttons: none)
+        [BIND_ACT_SHAKE] = BIND_MOUSE_MIDDLE, [BIND_ACT_SPIN] = SDL_SCANCODE_R, [BIND_ACT_SHOT] = SDL_SCANCODE_F12,
+        [BIND_ACT_WALK] = SDL_SCANCODE_LSHIFT};
+    if (dev >= BIND_DEV_ACT_PAD) assign_action(dev == BIND_DEV_ACT_PAD, slot, dev == BIND_DEV_ACT_PAD ? -1 : act_key[slot]);
+    else if (!bind_is_default_slot(dev, slot)) assign(dev, slot, dev == BIND_DEV_PAD ? k_def_pad[slot] : k_def_key[slot]);
+}
+
+void bind_capture_none_at(float x, float y, float w, float h) { none_x = x, none_y = y, none_w = w, none_h = h; }
 
 bool bind_capture_event(const SDL_Event *e) {
     int dev = cap_dev;
     if (dev < 0) return false;
+    if (e->type == SDL_EVENT_MOUSE_BUTTON_DOWN && e->button.button == SDL_BUTTON_LEFT && none_w > 0 && e->button.x >= none_x &&
+        e->button.x < none_x + none_w && e->button.y >= none_y && e->button.y < none_y + none_h) { bind_capture_clear(); return true; }
     if (dev >= BIND_DEV_ACT_PAD) {  // an extra action: a controller button or a key / mouse button, whichever comes
         int act = cap_slot;
         switch (e->type) {
@@ -248,6 +286,7 @@ bool bind_capture_event(const SDL_Event *e) {
     case SDL_EVENT_KEY_DOWN:
         if (e->key.repeat) return true;
         if (e->key.scancode == SDL_SCANCODE_ESCAPE) { bind_capture_cancel(); return true; }
+        if (e->key.scancode == SDL_SCANCODE_DELETE) { bind_capture_clear(); return true; }
         // F1 (menu), F9 (frame dump), F11 (fullscreen) stay the overlay's
         if (e->key.scancode == SDL_SCANCODE_F1 || e->key.scancode == SDL_SCANCODE_F9 ||
             e->key.scancode == SDL_SCANCODE_F11 || e->key.scancode >= SDL_SCANCODE_COUNT) return true;
@@ -300,6 +339,7 @@ bool bind_settings_load(const char *key, const char *val) {
     for (int i = 0; i < (pad ? BIND_PAD_COUNT : BIND_KEY_COUNT); i++) {
         if (strcmp(key + 9, k_ini[i])) continue;
         if (pad) {
+            if (!strcmp(val, "none")) g_bind_pad[i] = -1;
             for (int h = 0; h < PADB_HOST_COUNT; h++)
                 if (!strcmp(val, k_pad_ini[h])) g_bind_pad[i] = (int16_t)h;
         } else {
@@ -315,8 +355,8 @@ bool bind_settings_load(const char *key, const char *val) {
 
 void bind_settings_save(FILE *f) {
     for (int i = 0; i < BIND_PAD_COUNT; i++)
-        if (g_bind_pad[i] != k_def_pad[i] && g_bind_pad[i] >= 0 && g_bind_pad[i] < PADB_HOST_COUNT)
-            fprintf(f, "bind_pad_%s = %s\n", k_ini[i], k_pad_ini[g_bind_pad[i]]);
+        if (g_bind_pad[i] != k_def_pad[i] && g_bind_pad[i] < PADB_HOST_COUNT)
+            fprintf(f, "bind_pad_%s = %s\n", k_ini[i], host_ini(BIND_DEV_PAD, g_bind_pad[i]));
     for (int i = 0; i < BIND_KEY_COUNT; i++)
         if (g_bind_key[i] != k_def_key[i])
             fprintf(f, "bind_key_%s = %s\n", k_ini[i], bind_is_mouse(g_bind_key[i]) ? k_mouse[g_bind_key[i] - BIND_MOUSE_LEFT] :

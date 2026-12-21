@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "codemod_sites.h"  // codemod_site_original (a code mod's trampolines)
+#include "diagnostics.h"    // diagnostics_reason (the fatal line again, last)
 #include "gamelib.h"
 #include "hle.h"
 
@@ -58,9 +59,11 @@ uint64_t hle_register(const char *name, HostFn fn) {
     return HLE_BASE + 16ull * hle_count++;
 }
 
+static void dcache_invalidate(uint64_t addr);
 void hle_override(uint64_t addr, HostFn fn, const char *name) {
     // A reboot registers the same hooks again: replace the entry, don't append one (the table outlives a reboot because
     // its callers register once per process - "Restart game" would lose their hooks if it were reset).
+    dcache_invalidate(addr);
     for (int i = 0; i < override_count; i++)
         if (overrides[i].addr == addr) {
             overrides[i].fn = fn;
@@ -121,6 +124,26 @@ static int module_order(const char *name) {
     return !strcmp(name, "main") ? 0 : !strcmp(name, "subsdk0") ? 1 : !strcmp(name, "subsdk4") ? 2 : !strcmp(name, "sdk") ? 3 : -1;
 }
 
+static uint64_t (*g_byhost)[2];  // {host address, guest address}, sorted by host address (built at dispatch_init)
+static uint64_t g_byhost_n;
+static int cmp_host(const void *a, const void *b);
+static void host_fns_build(void) {
+    uint64_t total = 0, k = 0;
+    for (int t = 0; t < ntables; t++) total += tables[t].count;
+    uint64_t (*v)[2] = total ? malloc(total * sizeof *v) : NULL;
+    if (!v) return;
+    for (int t = 0; t < ntables; t++)
+        for (uint64_t i = 0; i < tables[t].count; i++) {
+            v[k][0] = (uint64_t)(uintptr_t)tables[t].fns[i];
+            v[k++][1] = tables[t].addrs[i];
+        }
+    qsort(v, k, sizeof *v, cmp_host);
+    uint64_t (*old)[2] = g_byhost;
+    g_byhost_n = k;
+    g_byhost = v;
+    free(old);
+}
+
 void dispatch_init(void) {  // (after gamelib_load and loader_load)
     const GameLibTables *g = gamelib_tables();
     ntables = 0;
@@ -150,6 +173,7 @@ void dispatch_init(void) {  // (after gamelib_load and loader_load)
             FATAL("the game code's %s isn't from the loaded %s (rebuild it: make gen && make)\n", gm->name, m->name);
         tables[ntables++] = (FnTable){gm->addrs, gm->fns, n, gm->addrs[0], gm->addrs[n - 1]};
     }
+    host_fns_build();
 }
 
 GuestFn dispatch_lookup(uint64_t addr) {
@@ -170,6 +194,10 @@ GuestFn dispatch_lookup(uint64_t addr) {
 // Small direct-mapped cache in front of the binary search
 #define DCACHE 4096
 static __thread struct { uint64_t addr; GuestFn fn; } dcache[DCACHE];
+static void dcache_invalidate(uint64_t addr) {
+    unsigned h = (unsigned)(addr >> 2) & (DCACHE - 1);
+    if (dcache[h].addr == addr) dcache[h].addr = 0;
+}
 
 // The HLE function at a fake address (debug output), NULL if none
 const char *hle_slot_name(uint64_t addr) {
@@ -282,7 +310,12 @@ static GuestFn dispatch_slow(Cpu *c) {
         }
     }
     for (int i = 0; i < override_count; i++)
-        if (overrides[i].addr == pc) return overrides[i].fn;
+        if (overrides[i].addr == pc) {
+            unsigned h = (unsigned)(pc >> 2) & (DCACHE - 1);
+            dcache[h].addr = pc;
+            dcache[h].fn = overrides[i].fn;
+            return overrides[i].fn;
+        }
     // A code mod's trampolines, for a pc inside its own .text (the words there differ from the image's) and before the
     // generated table, whose functions there are the zeros the pool was: one its own, as any other, goes on to the table.
     static const RtTrampSites tramp = {tramp_site, codemod_site_orig_word};
@@ -307,10 +340,21 @@ static GuestFn dispatch_slow(Cpu *c) {
     return f;
 }
 
-// Always tail-calls, so chains of indirect jumps don't grow the host stack.
+// Always tail-calls guest code, so chains of indirect jumps don't grow the host stack.
+// HLE stubs are handled directly here (skipping dispatch_slow and TLS t_hle_fn bounce).
 void rt_dispatch(Cpu *c) {
-    unsigned h = (unsigned)(c->pc >> 2) & (DCACHE - 1);
-    GuestFn f = dcache[h].addr == c->pc ? dcache[h].fn : dispatch_slow(c);
+    uint64_t pc = c->pc;
+    if (__builtin_expect(pc >= HLE_BASE && pc < HLE_BASE + HLE_SIZE, 0)) {
+        rt_unwind_point();
+        int i = (int)((pc - HLE_BASE) / 16);
+        if (__builtin_expect(i < hle_count && hle_slots[i].fn != NULL, 1)) {
+            hle_slots[i].fn(c);
+            kernel_gate_reenter();
+            return;
+        }
+    }
+    unsigned h = (unsigned)(pc >> 2) & (DCACHE - 1);
+    GuestFn f = dcache[h].addr == pc ? dcache[h].fn : dispatch_slow(c);
     __attribute__((musttail)) return f(c);
 }
 
@@ -340,23 +384,10 @@ void rt_dump_host_fns(const char *path) {
     fclose(f);
 }
 const char *rt_host_fn_name(uint64_t pc, uint64_t *offset) {
-    static uint64_t (*byhost)[2];  // {host address, guest address}, sorted by host address
-    static uint64_t n;
     static __thread char name[32];
-    if (!byhost) {
-        uint64_t total = 0, k = 0;
-        for (int t = 0; t < ntables; t++) total += tables[t].count;
-        uint64_t (*v)[2] = malloc(total * sizeof *v);
-        if (!v) return NULL;
-        for (int t = 0; t < ntables; t++)
-            for (uint64_t i = 0; i < tables[t].count; i++) {
-                v[k][0] = (uint64_t)(uintptr_t)tables[t].fns[i];
-                v[k++][1] = tables[t].addrs[i];
-            }
-        qsort(v, k, sizeof *v, cmp_host);
-        n = k;
-        byhost = v;
-    }
+    uint64_t (*byhost)[2] = g_byhost;
+    uint64_t n = g_byhost_n;
+    if (!byhost || !n) return NULL;  // prebuilt in dispatch_init so signal handlers never call malloc/qsort
     uint64_t lo = 0, hi = n;  // last entry with host address <= pc
     while (lo < hi) {
         uint64_t mid = (lo + hi) / 2;
@@ -402,6 +433,12 @@ void rt_fatal_trace(void) {
                     c->x[i + 1], i + 2, c->x[i + 2], i + 3, c->x[i + 3]);
         fprintf(stderr, "guest call chain:\n");
         rt_print_guest_chain(c);
+    }
+    {   // the reason once more, as the log's last line: a launcher's crash note quotes only the log's last 2 KB, which
+        // the backtraces fill (#270, #281: the reason was cut off)
+        char head[256], advice[512], detail[480];
+        diagnostics_reason(head, sizeof head, advice, sizeof advice, detail, sizeof detail);
+        fprintf(stderr, "[fatal] %s: %s\n", head, detail);
     }
     plat_fatal_notice();
     // our crash handler also catches SIGABRT: without this abort() re-entered it forever (a 5 GB log)

@@ -15,6 +15,7 @@
 
 #include "../rt.h"
 #include "../odyssey_pose.h"
+#include "../odyssey_stereo.h"
 #include "../settings.h"
 #include "../gameplay_clock.h"
 #include "../ui/menu.h"
@@ -33,6 +34,9 @@ static GuestFn original_boot_intro, original_framework_calc, original_controller
 static uint64_t texture_allocator, texture_calc, prepare_graphics;
 static uint64_t last_logic_slot, logic_ticks, controller_ticks, draws, trace_ns;
 static uint64_t simulation_tick, camera_matrix;
+static uint64_t camera_matrix_any;  // (sead::LookAtCamera::doUpdateMatrix, for stereo 3D whatever the motion setting)
+static int stereo_eye;              // (framework_calc) the eye this loop draws for: 0 left, 1 right (stereo pairs)
+static bool stereo_pair_loop;        // (framework_calc) this loop is one of a stereo pair
 static float draw_lead;  // (90) this draw shows Mario this many ticks past the last tick: -1/6, 1/6 or 1/2
 static float lead_shift;  // (ODYSSEY_LEAD_SHIFT, tests: added to every draw's lead - -0.5: Mario at the camera's own time)
 static float player_step[3];  // (the last tick's movement, for ODYSSEY_LOG_CAMERA: where Mario is drawn between ticks)
@@ -46,14 +50,18 @@ void input_native_tick_begin(void);
 void input_native_tick_end(void);
 
 bool odyssey_native_120_enabled(void) {
-    if (!hooks_ok || settings_game_hz() == 60) return false;
+    // (stereo 3D: the frame drawn twice - the second is an extra draw - at the 60 FPS setting too)
+    if (!hooks_ok || (settings_game_hz() <= 60 && !odyssey_stereo_on())) return false;
     extern bool odyssey_scene_cadence_warming(void);
     // 1.4.1's asynchronous scene setup expects one framework draw per gameplay
     // tick. Extra loading draws can leave the first stage draw without a valid
     // temporary texture block (TextureDataEx::reset). Keep setup at the stock
     // cadence, then restore the requested rate after the scene's warm-up. This
     // also covers stage changes which reuse the same StageScene address.
-    if (safe_scene_load && loader_main_is_v141() && odyssey_scene_cadence_warming()) return false;
+    // (stereo 3D: only until the scene's first frames have been drawn - odyssey_scene_starting, hle/odyssey_warp.c)
+    extern bool odyssey_scene_starting(void);
+    if (safe_scene_load && loader_main_is_v141() && (odyssey_stereo_on() ? odyssey_scene_starting() : odyssey_scene_cadence_warming()))
+        return false;
     return true;
 }
 // Extra draws only in the scenes whose draw is prepared for them (the hooks below: a stage, the kingdom flight, the
@@ -66,7 +74,17 @@ static bool unprepared_scene(void) {
     if (known_only < 0) { const char *e = getenv("ODYSSEY_EXTRA_DRAW_SCENES"); known_only = !(e && !strcmp(e, "all")); }
     return known_only && hooks_ok && !__atomic_load_n(&last_draw_known, __ATOMIC_RELAXED);
 }
-int odyssey_native_hz(void) {
+// The rate the scene on show is meant to be drawn at: the setting, or 60 where the game runs at its own 60 (loading, a
+// scene without extra draws). Not the rates a slow PC is held at (odyssey_native_hz): the dynamic resolution
+// (nvn/output_scale.c) lowers the picture to get back to the setting.
+int odyssey_wanted_hz(void) {
+    int want = settings_game_hz();
+    return want > 60 && (!odyssey_native_120_enabled() || unprepared_scene()) ? 60 : want;
+}
+// The rate the pictures are shown at (the visual rate: at 60 or above with extra draws)
+static int native_hz_mono(void) {
+    int want = settings_game_hz();
+    if (want < 60) return want;  // 30 / 40 / 45 FPS caps (#244): VI paces at cap, GameplayClock catches up 60 Hz logic
     if (!odyssey_native_120_enabled()) return 60;
     if (unprepared_scene()) return 60;
 #ifndef __APPLE__
@@ -78,6 +96,36 @@ int odyssey_native_hz(void) {
 #else
     return settings_fps_hz(g_settings.frame_rate);
 #endif
+}
+// Stereo 3D draws the frame twice (hle/odyssey_stereo.c): the eyes alternate loop by loop and the VI vsync runs at
+// twice the visual rate (vi.c: odyssey_native_hz), the window shown once per pair (vulkan/device.c). Pairs only
+// where extra draws are safe (a prepared scene) and at 60 FPS or more; elsewhere the frame is drawn once and shown
+// flat (the renderer sees eye 2).
+bool odyssey_stereo_pairs(void) {
+    return odyssey_stereo_on() && hooks_ok && settings_game_hz() >= 60 && odyssey_native_120_enabled() && !unprepared_scene();
+}
+// The draw loops a second with pairs. A pair is two scene draws, and the game's draw code and the renderer's
+// translation of it are what a busy view is limited by (the Sand Kingdom's town at 4K: ~3,000 draws an eye, ~450,000 a
+// second all told), so a pair costs what two 2D frames do. At the frame rate itself in pairs - 165 pairs, 330 draws -
+// the rate held only in light views and swung between 75 and 165 while walking and turning (2026-12-19: "major
+// FPS drops"), where 2D held 165 throughout. So by default the eyes share the frame rate's draws: one loop a frame of
+// the chosen rate, an eye each, a pair every second one (165: 82.5 pairs a second, each shown for two refreshes) - the
+// same draws a second as 2D - and never under 120 loops (60 pairs: the game's own rate). Display > "3D at the full
+// frame rate" (stereo_full_rate): a pair a frame, as before.
+static int stereo_loops_hz(int mono) {
+    if (g_settings.stereo_full_rate) return mono * 2;
+    return mono < 120 ? 120 : mono;
+}
+int odyssey_present_hz(void) { return native_hz_mono(); }  // (the frame rate in effect - with pairs, see the next one)
+// (vulkan/device.c: the frame brake, the adaptive frame rate) how many of the frame rate's periods one window frame
+// takes: 1, or with pairs 2 x the rate / the loops a second (165 shared: 2)
+double odyssey_present_periods(void) {
+    int mono = native_hz_mono();
+    return odyssey_stereo_pairs() && mono > 0 ? 2.0 * mono / stereo_loops_hz(mono) : 1.0;
+}
+int odyssey_native_hz(void) {
+    int mono = native_hz_mono();
+    return odyssey_stereo_pairs() ? stereo_loops_hz(mono) : mono;
 }
 
 bool odyssey_skip_extra_particle_update(void) { return enabled && extra_draw; }
@@ -166,7 +214,9 @@ static bool camera_draw_inner(Cpu *c, uint64_t cam, uint64_t draw_scene, uint64_
     static __thread uint64_t scene, camera, tick;
     static __thread float previous[9], older[9];
     static __thread bool half_drawn, was_continuous;
-    if (odyssey_native_hz() != 120) return camera_draw_90(c, cam, draw_scene, source, pose);  // (any rate but 120)
+    // (any rate but 120; and every pair of a stereo 3D frame: its two draws must get the one camera, by the lead -
+    // the 120 way below gives a tick's first draw the half step and leaves an extra draw - the right eye - at the tick)
+    if (stereo_pair_loop || odyssey_present_hz() != 120) return camera_draw_90(c, cam, draw_scene, source, pose);
     if (extra_draw) {
         half_drawn = draw_scene == scene && source == camera && tick == simulation_tick;
         return false;
@@ -223,11 +273,16 @@ static bool camera_draw_inner(Cpu *c, uint64_t cam, uint64_t draw_scene, uint64_
 // the pose is sampled - 1.4.1 too since 2026-11-21.)
 // ODYSSEY_LOG_CAMERA=1 (frame pacing tests): each stage draw's camera as drawn - time, extra draw, Mario's lead, tick,
 // eye and target, then the same as the game made them (raw: without the in-between camera) ("[camera] ...")
+static uint64_t look_at_camera;  // al::getLookAtCamera(const al::IUseCamera *, int)
+static bool g_pre_eye;  // (stage_draw) the scene's camera already holds this draw's eye: the copy made from it is done
 void odyssey_camera_draw(Cpu *c) {
+    if (g_pre_eye) return;
     static int v141 = -1, lg = -1;
     if (v141 < 0) v141 = loader_main_is_v141();
     if (lg < 0) lg = getenv("ODYSSEY_LOG_CAMERA") != NULL;
-    if (!enabled || !odyssey_motion_enabled() || !camera_matrix) return;
+    bool motion = enabled && odyssey_motion_enabled() && camera_matrix;
+    bool stereo = stereo_pair_loop && camera_matrix_any;
+    if (!motion && !stereo) return;
     uint64_t cam = v141 ? c->x[29] - 0xf0 : c->x[23];
     uint64_t draw_scene = c->x[19], source = v141 ? c->x[0] : c->x[25];
     if (cam < GUEST_LO || cam >= GUEST_HI - 0x60) return;
@@ -235,7 +290,10 @@ void odyssey_camera_draw(Cpu *c) {
     if (v141) memcpy(pose, &c->x[8], 8);
     float raw[6];
     memcpy(raw, pose, sizeof raw);
-    if (camera_inbetween() && camera_draw_inner(c, cam, draw_scene, source, pose) && v141) memcpy(&c->x[8], pose, 8);
+    bool changed = motion && camera_inbetween() && camera_draw_inner(c, cam, draw_scene, source, pose);
+    // (stereo 3D: this eye's camera - after the in-between camera, so both eyes get the same base pose)
+    if (stereo) { odyssey_stereo_camera(c, draw_scene, cam, camera_matrix_any, pose, stereo_eye); changed = true; }
+    if (changed && v141) memcpy(&c->x[8], pose, 8);
     if (lg) {  // (and where Mario is drawn: his last tick's position, moved by the lead where his pose is sampled)
         extern bool odyssey_player_position(float p[3]);
         float m[3] = {0, 0, 0};
@@ -266,6 +324,7 @@ static GuestFn original_quality_reduce;
 static GuestFn original_subjective_start;
 static uint32_t subjective_flag_off;  // (the angle: 4 bytes after)
 static _Atomic uint64_t g_player_actor;
+uint64_t odyssey_test_player_actor(void) { return atomic_load(&g_player_actor); }
 static void subjective_start(Cpu *c) {
     uint64_t self = c->x[0], actor = atomic_load(&g_player_actor);
     static uint64_t ours[8];
@@ -300,11 +359,26 @@ static void subjective_start(Cpu *c) {
 // model sank and shrank. While the pause menu is up (its state's appear .. kill, virtual: hookable) the view is not
 // widened (odyssey_wide_camera asks odyssey_pause_menu_open): the menu looks as with Cropped sides, where the model is
 // in its place.
-static GuestFn original_pause_appear, original_pause_kill;
-static _Atomic bool pause_menu_open;
-bool odyssey_pause_menu_open(void) { return atomic_load(&pause_menu_open); }
-static void pause_appear(Cpu *c) { atomic_store(&pause_menu_open, true); original_pause_appear(c); }
-static void pause_kill(Cpu *c) { atomic_store(&pause_menu_open, false); original_pause_kill(c); }
+//
+// Up means its state is being updated, not just "appeared and not killed": a save loaded from the menu's Options takes
+// the whole scene down with the menu still up, without its kill, and the next scene counted as paused - its sides cut,
+// through all of a new game's opening (#289).
+static GuestFn original_pause_appear, original_pause_kill, original_state_update;
+static _Atomic uint64_t pause_menu_state, pause_menu_seen_ns;  // (the open menu's state, and its last update)
+bool odyssey_pause_menu_open(void) {
+    return atomic_load(&pause_menu_state) && plat_now_ns() - atomic_load(&pause_menu_seen_ns) < 250000000ull;
+}
+static void pause_appear(Cpu *c) {
+    atomic_store(&pause_menu_seen_ns, plat_now_ns());
+    atomic_store(&pause_menu_state, c->x[0]);
+    original_pause_appear(c);
+}
+static void pause_kill(Cpu *c) { atomic_store(&pause_menu_state, 0); original_pause_kill(c); }
+static void state_update(Cpu *c) {  // al::NerveStateBase::update: every state's
+    if (c->x[0] == atomic_load_explicit(&pause_menu_state, memory_order_relaxed)) atomic_store(&pause_menu_seen_ns, plat_now_ns());
+    original_state_update(c);
+}
+void odyssey_pause_menu_forget(void) { atomic_store(&pause_menu_state, 0); }  // (odyssey_warp.c: a new scene's init)
 
 static GuestFn original_follow_update;
 static uint32_t follow_speed_off, follow_angle_off, follow_vholder_off;  // (1.0.0: 0x1e4 / 0x1b8 / 0x150; 1.4.1: +8)
@@ -313,8 +387,9 @@ static float follow_mouse_dh, follow_mouse_dv;  // what the mouse turned since f
 static void follow_update(Cpu *c) {
     uint64_t self = c->x[0];
     float dh = 0, dv = 0;
+    float *speed = (float *)(uintptr_t)(self + follow_speed_off), speed_own = *speed, speed_given = speed_own;
     if (input_mouse_direct(&dh, &dv)) {
-        *(float *)(uintptr_t)(self + follow_speed_off) += dh;
+        *speed = speed_given = speed_own + dh;
         uint64_t holder = *(uint64_t *)(uintptr_t)(self + follow_vholder_off);
         if (dv != 0 && holder > 0x7000000000ull) {
             float *angle = (float *)(uintptr_t)(holder + 0xc0), *target = (float *)(uintptr_t)(holder + 0xc4);
@@ -350,6 +425,11 @@ static void follow_update(Cpu *c) {
         if (holder > 0x7000000000ull) v0 = *(float *)(uintptr_t)(holder + 0xc0), vt0 = *(float *)(uintptr_t)(holder + 0xc4);
     }
     original_follow_update(c);
+    // The mouse's part was for this update only: the speed goes back to the game's own. Most of the poser's modes work
+    // it out anew each time, but the one that follows a track (exeFollowRail: the Bound Bowl race) eases it from the
+    // last one, so the mouse's movements added up there - a second of normal movement spun the camera at 80 degrees a
+    // frame for 6 s (#283).
+    if (dh != 0 && *speed == speed_given) *speed = speed_own;
     if (hold) {
         *(float *)(uintptr_t)(self + follow_angle_off) = h0 + dh;
         *(float *)(uintptr_t)(self + follow_speed_off) = 0;
@@ -395,6 +475,16 @@ static void layout_draw(Cpu *c) {
             if (lay == boot_layout) return;
         }
     }
+    if (g_settings.snapshot_clean && c->x[0]) {  // Clean Snapshot Mode: its frame and button guide not drawn (#243, kertel1991)
+        const char *name = *(const char **)(uintptr_t)(c->x[0] + 0x30);
+        if (name && (uintptr_t)name > 0x7000000000ull && !strncmp(name, "ControllerGuideSnapShot", 23)) return;
+    }
+    if (!g_settings.tutorial_videos && c->x[0]) {  // Tutorial videos (Display, #335): not drawn, as the play guide's text stays
+        const char *name = *(const char **)(uintptr_t)(c->x[0] + 0x30);
+        if (name && (uintptr_t)name > 0x7000000000ull && !strncmp(name, "PlayGuideMovie", 14)) return;
+    }
+    extern void odyssey_wide_layout(uint64_t di);
+    if (c->x[1]) odyssey_wide_layout(c->x[1]);
     static _Thread_local int depth;
     uint64_t ncb = c->x[2] ? *(uint64_t *)(uintptr_t)(c->x[2] + 0xb8) : 0;
     static int lg = -1;
@@ -508,8 +598,26 @@ static void framework_calc(Cpu *c) {
         if (trace) LOG("[native-120] effective cadence %llu Hz\n", (unsigned long long)hz);
         previous_hz = hz;
     }
-    uint64_t slot = gameplay_slot(vsync, hz);
-    extra_draw = enabled && (strict ? !extra_draw : slot == last_logic_slot);
+    // (stereo 3D: two loops a picture, one per eye; slots and leads go by the left eye's loop - its vsync, at the
+    // loops' own rate, which needn't be even: 165 loops are 82.5 pairs. The second loop of a pair is always an extra
+    // draw; a tick comes with the first of a new picture.)
+    stereo_pair_loop = odyssey_stereo_pairs() && hz >= 120;
+    // The eyes alternate strictly, loop by loop: a pair is never broken by a slow loop (one that misses a vsync - a
+    // GPU-bound frame - would otherwise leave a left eye without its right and the frame shows flat, every other frame
+    // at 8K). A slow PC shows fewer pairs a second instead, as a 2D frame rate drops. The right eye's loop is always an
+    // extra draw of its left's visual frame (the same tick, slot and lead); the gameplay tick comes with a left eye
+    // whose vsync pair is a new one.
+    static int last_eye = 1;
+    static uint64_t pair_vis;
+    stereo_eye = stereo_pair_loop ? (last_eye == 1 ? 0 : 1) : 0;
+    last_eye = stereo_pair_loop ? stereo_eye : 1;
+    uint64_t vis = vsync, vhz = hz;
+    if (stereo_pair_loop && stereo_eye == 1) vis = pair_vis;
+    else pair_vis = vis;
+    uint64_t slot = stereo_pair_loop && stereo_eye == 1 ? last_logic_slot : gameplay_slot(vis, vhz);
+    static bool vis_extra;  // this visual frame is an extra one (no gameplay tick in it): decided at its first draw
+    if (!(stereo_pair_loop && stereo_eye == 1)) vis_extra = slot == last_logic_slot;
+    extra_draw = enabled && (strict && !stereo_pair_loop ? !extra_draw : vis_extra || stereo_eye == 1);
     // An extra draw only when it ends before the next gameplay tick is due: one that runs past it delays that tick's
     // frame, and in busy scenes (4K at the Cascade waterfall: ~13 ms a loop) gameplay frames then came 13 / 26 ms
     // apart - uneven motion. Then the loop waits for the tick instead (steady 60 there, 120 wherever it fits).
@@ -517,7 +625,7 @@ static void framework_calc(Cpu *c) {
     static int adapt = -1;
     if (adapt < 0) adapt = getenv("ODYSSEY_NATIVE_120_ADAPT") && atoi(getenv("ODYSSEY_NATIVE_120_ADAPT")) != 0;  // (off unless asked:
     // measured at 4K without it, the Cascade Kingdom held 119-120 FPS; with it the busy parts ran at 95-110)
-    if (extra_draw && !strict && adapt && last_logic_slot != UINT64_MAX) {
+    if (extra_draw && !strict && adapt && !stereo_pair_loop && last_logic_slot != UINT64_MAX) {
         uint64_t tick = ((last_logic_slot + 1) * hz + 59) / 60;  // (the first vsync of the next tick)
         uint64_t due = vi_vsync_time(tick);
         if (now + work_ns + work_ns / 8 + 500000 > due) {
@@ -544,13 +652,15 @@ static void framework_calc(Cpu *c) {
     // Any other rate (72 .. 240) the same way: this vsync's fraction of a tick less (the largest fraction - 1/2), so
     // the leads run evenly from below the last tick up to half a tick past it, a vsync's time apart (240: -1/4, 0,
     // 1/4, 1/2; 144: -5/12 .. 1/2 in twelfths; 72: -1/3 .. 1/2), the camera always half a tick behind Mario
-    if (hz != 120 && !strict) {
-        uint64_t g = hz, b = 60;
+    // (pairs: a picture every second loop - the fractions are steps of gcd(hz, 120) / hz, and 240 loops are 120's case)
+    if (vhz != (stereo_pair_loop ? 240u : 120u) && !strict) {
+        uint64_t g = vhz, b = stereo_pair_loop ? 120 : 60;
         while (b) { uint64_t t = g % b; g = b; b = t; }  // (gcd: the fractions are steps of g / hz)
-        float past = (float)(vsync * 60 / hz - slot) + (float)(vsync * 60 % hz) / (float)hz;
-        float c0 = (float)(hz - g) / (float)hz - 0.5f;
+        float past = (float)(vis * 60 / vhz - slot) + (float)(vis * 60 % vhz) / (float)vhz;
+        float c0 = (float)(vhz - g) / (float)vhz - 0.5f;
         draw_lead = past - c0 > 0.5f ? 0.5f : past - c0;
-    } else draw_lead = extra_draw ? 0.5f : 0.0f;
+    } else draw_lead = (stereo_pair_loop ? vis_extra : extra_draw) ? 0.5f : 0.0f;
+    if (stereo_pair_loop && vhz == 120) draw_lead = 0.5f;  // (the pair at the tick: 0 after the shift below, as at 60)
     {
         static int got;
         // (-1/2 since 2026-11-25: every draw shows Mario and the other characters at the camera's own time, between
@@ -563,11 +673,18 @@ static void framework_calc(Cpu *c) {
     // Repeat complete fixed updates, never a larger physics timestep. Keep
     // loading, non-stage scenes and the host settings menu on stock timing.
     extern bool odyssey_scene_cadence_warming(void);
-    bool active = recover_60 && settings_game_hz() == 60 && stage_draw_ns && now-stage_draw_ns<100000000ull &&
+    int cap_hz = settings_game_hz();
+    bool low_cap = cap_hz < 60;
+    bool active = (low_cap || (recover_60 && cap_hz == 60)) && stage_draw_ns && now - stage_draw_ns < 200000000ull &&
                   !menu_is_open() && !odyssey_scene_cadence_warming();
-    unsigned steps=gameplay_clock_steps(&recovery_clock,now,active);
-    uint64_t framework=c->x[0];
-    for (unsigned i=0;i<steps;i++) { c->x[0]=framework; original_framework_calc(c); }
+    unsigned steps = gameplay_clock_steps(&recovery_clock, now, active);
+    uint64_t framework = c->x[0];
+    for (unsigned i = 0; i < steps; i++) {
+        c->x[0] = framework;
+        if (steps > 1 && i == 0) input_native_tick_begin();
+        original_framework_calc(c);
+        if (steps > 1 && i == 0) input_native_tick_end();
+    }
 }
 
 static void controller_calc(Cpu *c) {
@@ -612,29 +729,111 @@ static void prepare_extra_draw(Cpu *c, const char *what, bool *logged) {
     }
 }
 
+// Stereo 3D in a stage: the scene's own camera is placed for the draw's eye BEFORE the game's graphics preparation
+// (al::updateGraphicsPrev), and that preparation runs for both eyes - the tick's own run of it saw the game's camera.
+// Some of what a stage draws takes its view from there instead of from the draw's camera: the water's surface has a
+// view-projection of its own (its uniform block 13, filled by the preparation from the scene's camera), so with the
+// eye placed in StageScene::drawMain's copy alone (the hook, odyssey_camera_draw - how it was until 2026-12-19) the
+// whole surface was drawn from the one camera for both eyes: its waves stood at the same place on the screen in each,
+// at the screen's depth, in front of the lake they belong to ("jarring" in the Lake Kingdom). Measured there,
+// blocks of fine detail with no disparity where the picture has depth, right after the water's pass: 17-19 before, 1-3.
+// In order: the in-between camera (as the hook did it, on the same camera object), the eye, the preparation, the
+// shadow director's camera (after the preparation: its update would overwrite it), the draw - whose copy of the
+// camera is then the eye's already - and the camera as the game made it back.
+// ODYSSEY_STEREO_PRE=0 (tests): the eye in the copy, as before.
+static void stage_eye_begin(Cpu *c, uint64_t *cam_out, uint8_t was[0x54], uint8_t view[0x54]) {
+    *cam_out = 0;
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("ODYSSEY_STEREO_PRE"); on = !(e && !atoi(e)); }
+    if (!on || !stereo_pair_loop || !camera_matrix_any || !look_at_camera) return;
+    uint64_t scene = c->x[0];
+    if (scene < GUEST_LO || scene >= GUEST_HI - 0x100) return;
+    Cpu probe = *c;
+    probe.x[0] = scene + 0x18;  // (the Scene's IUseCamera subobject, view zero)
+    probe.x[1] = 0;
+    guest_call(&probe, look_at_camera);
+    uint64_t cam = probe.x[0];
+    if (cam < GUEST_LO || cam >= GUEST_HI - 0x60 || (cam & 3)) return;
+    memcpy(was, (const void *)(uintptr_t)(cam + 8), 0x54);
+    float *pose = (float *)(uintptr_t)(cam + 0x38);
+    if (enabled && odyssey_motion_enabled() && camera_matrix && camera_inbetween()) camera_draw_inner(c, cam, scene, cam, pose);
+    memcpy(view, (const void *)(uintptr_t)(cam + 8), 0x54);  // (this picture's camera, both eyes': the shadow map's)
+    odyssey_stereo_menu(c, scene);
+    odyssey_stereo_camera_only(c, scene, cam, camera_matrix_any, pose, stereo_eye);
+    *cam_out = cam;
+    g_pre_eye = true;
+}
+
 static void stage_draw(Cpu *c) {
     stage_draw_ns=plat_now_ns();
     prepared_scene_drew = true;
     static bool logged;
     static uint64_t last_stage;
+    uint64_t eye_cam;
+    uint8_t cam_was[0x54], cam_view[0x54];
+    stage_eye_begin(c, &eye_cam, cam_was, cam_view);
     if (enabled && extra_draw) {
-        if (c->x[0] == last_stage && odyssey_pose_enabled()) odyssey_pose_draw(c, draw_lead);
+        if (c->x[0] == last_stage && odyssey_pose_enabled() && draw_lead != 0.0f) odyssey_pose_draw(c, draw_lead);
         prepare_extra_draw(c, "stage", &logged);
     } else {
         last_stage = enabled ? c->x[0] : 0;
         // (90: the gameplay frames are between ticks too)
         if (last_stage && draw_lead != 0.0f && odyssey_pose_enabled()) odyssey_pose_draw(c, draw_lead);
+        if (eye_cam) {
+            // (This preparation is one more than the game makes in a tick, and the game keeps what a preparation
+            // writes for the draw - the water surface's view-projection block - in two buffers, written in turn. The
+            // tick's own preparation took one; this one takes the other - the one the previous picture's right eye
+            // was drawn from, and the render thread may still be a draw behind (rq_present_throttle: one frame at
+            // most): the right eye's water then came out with the left eye's matrices in some frames, a shimmer on
+            // every water surface in the right eye - 4 to 8 of 40 consecutive frames at the Seaside Kingdom's sea.
+            // So: the lists queued so far are run first. The tick's logic has just run meanwhile; there is seldom
+            // anything to wait for.)
+            if (rq_enabled()) rq_drain();
+            static bool logged_left;
+            prepare_extra_draw(c, "stage (the left eye's)", &logged_left);
+        }
     }
-    // (the renderer is told which of the tick's draws this is: vulkan/exec.c renderer_extra_frame)
-    if (rq_enabled()) rq_push(RQ_EXTRA_FRAME, NULL, enabled && extra_draw);
+    if (eye_cam) odyssey_stereo_shadow_fit(c->x[0], eye_cam, cam_view), odyssey_stereo_mirror(c, c->x[0]);
     original_stage_draw(c);
+    if (eye_cam) memcpy((void *)(uintptr_t)(eye_cam + 8), cam_was, sizeof cam_was);
+    g_pre_eye = false;
+}
+
+// Stereo 3D in the scenes that hand their own camera straight to the view renderer (the Odyssey's flight between
+// kingdoms: DemoChangeWorldScene; the opening: DemoScene - al::getLookAtCamera(scene, 0) goes to
+// al::ViewRenderer::drawView as it is, in both game versions): no copy of the camera to place for an eye, and no hook
+// inside. The scene's own camera is placed for this draw's eye before the draw and put back after it - its matrix and
+// its eye / target / up (sead::LookAtCamera +8 .. +0x5c). (Until 2026-12-19 these scenes were drawn twice from the one
+// camera: pairs, and no depth - "the 3D effect isn't showing up" in the flight to the Lake Kingdom.)
+typedef struct { uint64_t cam; uint8_t was[0x54]; } LiveEye;
+static void live_eye_begin(Cpu *c, LiveEye *le) {
+    le->cam = 0;
+    if (!stereo_pair_loop || !camera_matrix_any || !look_at_camera) return;
+    uint64_t scene = c->x[0];
+    if (scene < GUEST_LO || scene >= GUEST_HI - 0x100) return;
+    Cpu probe = *c;
+    probe.x[0] = scene + 0x18;  // (the Scene's IUseCamera subobject, view zero)
+    probe.x[1] = 0;
+    guest_call(&probe, look_at_camera);
+    uint64_t cam = probe.x[0];
+    if (cam < GUEST_LO || cam >= GUEST_HI - 0x60 || (cam & 3)) return;
+    memcpy(le->was, (const void *)(uintptr_t)(cam + 8), sizeof le->was);
+    le->cam = cam;
+    odyssey_stereo_camera(c, scene, cam, camera_matrix_any, (float *)(uintptr_t)(cam + 0x38), stereo_eye);
+    odyssey_stereo_mirror(c, scene);
+}
+static void live_eye_end(LiveEye *le) {
+    if (le->cam) memcpy((void *)(uintptr_t)(le->cam + 8), le->was, sizeof le->was);
 }
 
 static void flight_draw(Cpu *c) {
     static bool logged;
     prepared_scene_drew = true;
     if (enabled && extra_draw) prepare_extra_draw(c, "kingdom flight", &logged);
+    LiveEye le;
+    live_eye_begin(c, &le);
     original_flight_draw(c);
+    live_eye_end(&le);
 }
 
 static GuestFn original_title_draw;
@@ -651,13 +850,25 @@ static void demo_draw(Cpu *c) {
     // draw needs the same temporary graphics resources as stages and flights.
     prepared_scene_drew = true;
     if (enabled && extra_draw) prepare_extra_draw(c, "opening cutscene", &logged);
+    LiveEye le;
+    live_eye_begin(c, &le);
     original_demo_draw(c);
+    live_eye_end(&le);
 }
 
 static void proc_draw(Cpu *c) {
     if (enabled && extra_draw) allocator_extra_draw(c);
     if (!extra_draw) prepared_scene_drew = false;
+    // (the renderer is told which of the tick's draws this is, whatever scene draws: vulkan/exec.c renderer_extra_frame)
+    if (rq_enabled()) rq_push(RQ_EXTRA_FRAME, NULL, enabled && extra_draw);
+    {   // (stereo 3D: which eye this draw is for - 2: a flat draw, shown to both eyes; vulkan/exec.c renderer_stereo_eye)
+        extern void renderer_stereo_eye(int eye);
+        int eye = stereo_pair_loop ? stereo_eye : 2;
+        if (rq_enabled()) rq_push(RQ_STEREO_EYE, NULL, (uint64_t)eye);
+        else renderer_stereo_eye(eye);
+    }
     original_draw(c);
+    odyssey_stereo_draw_end();
     if (!extra_draw && prepared_scene_drew != last_draw_known) {
         static int nlog;
         if (enabled && nlog++ < 40)
@@ -786,6 +997,24 @@ typedef struct {
 } SzsCtx;
 _Static_assert(sizeof(SzsCtx) == 0x20 && offsetof(SzsCtx, step) == 0x14 && offsetof(SzsCtx, lzOffset) == 0x18 &&
                offsetof(SzsCtx, headerSize) == 0x1a, "sead::SZSDecompressor::DecompContext");
+static inline void szs_copy_bytes(uint8_t *d, uint32_t off, uint32_t n) {
+    if (off >= n) {
+        memcpy(d, d - off, n);
+    } else if (off == 1) {
+        memset(d, d[-1], n);
+    } else if (off >= 8) {
+        while (n >= 8) {
+            uint64_t tmp;
+            memcpy(&tmp, d - off, 8);
+            memcpy(d, &tmp, 8);
+            d += 8;
+            n -= 8;
+        }
+        while (n--) { *d = *(d - off); d++; }
+    } else {
+        do { *d = *(d - off); d++; } while (--n != 0);
+    }
+}
 static bool szs_copy(SzsCtx *cx, uint32_t n) {  // (DecompContext::doCopy)
     if ((uint32_t)cx->destCount < n) {
         if (cx->forceDestCount == 0) return false;
@@ -793,7 +1022,7 @@ static bool szs_copy(SzsCtx *cx, uint32_t n) {  // (DecompContext::doCopy)
     }
     cx->destCount -= (int32_t)n;
     uint8_t *d = (uint8_t *)(uintptr_t)cx->destp;
-    do { *d = *(d - cx->lzOffset); d++; } while (--n != 0);
+    if (n) { szs_copy_bytes(d, cx->lzOffset, n); d += n; }
     cx->destp = (uint64_t)(uintptr_t)d;
     cx->step = 0;
     return true;
@@ -824,37 +1053,94 @@ static int32_t szs_stream(SzsCtx *cx, const uint8_t *src, uint32_t n) {  // (str
         src += len;
         if (n == 0) return cx->headerSize == 0 ? cx->destCount : -1;
     }
-    while (cx->destCount > 0) {
-        if (cx->step == 2) {
-            if (!szs_copy(cx, (uint32_t)*src + 0x12)) return -2;
-        } else if (cx->step == 1) {
-            cx->lzOffset = (uint16_t)((((cx->packHigh << 8) & 0xf00) | *src) + 1);
-            uint32_t k = cx->packHigh >> 4;
+    uint8_t *d = (uint8_t *)(uintptr_t)cx->destp;
+    int32_t dc = cx->destCount;
+    int32_t fdc = cx->forceDestCount;
+    uint8_t mask = cx->flagMask, flags = cx->flags, ph = cx->packHigh;
+    int32_t step = cx->step;
+    uint16_t lzoff = cx->lzOffset;
+    const uint8_t *src_end = src + n;
+
+    // Fast path: process full 8-flag Yaz0 groups in registers while plenty of input & output remain
+    // (8 groups * max 273 bytes = 2184 bytes output, max 1 + 8*3 = 25 bytes input).
+    // Keep flags/ph/lzoff updated so SzsCtx matches sead::SZSDecompressor bit-for-bit on chunk boundaries.
+    while (step == 0 && mask == 0 && dc >= 2184 && (size_t)(src_end - src) >= 26) {
+        uint8_t f = *src++;
+        flags = f;
+        if (f == 0xFF) {
+            memcpy(d, src, 8);
+            d += 8; src += 8; dc -= 8;
+            continue;
+        }
+        for (int b = 0; b < 8; b++, f <<= 1) {
+            if (f & 0x80) {
+                *d++ = *src++;
+                dc--;
+            } else {
+                uint8_t b0 = *src++, b1 = *src++;
+                ph = b0;
+                uint32_t off = (uint32_t)(((b0 & 0x0F) << 8) | b1) + 1;
+                lzoff = (uint16_t)off;
+                uint32_t k = b0 >> 4;
+                uint32_t len = k ? (k + 2) : ((uint32_t)(*src++) + 0x12);
+                szs_copy_bytes(d, off, len);
+                d += len;
+                dc -= (int32_t)len;
+            }
+        }
+    }
+
+    n = (uint32_t)(src_end - src);
+    while (dc > 0 && n > 0) {
+        if (step == 2) {
+            uint32_t len = (uint32_t)*src + 0x12;
+            if ((uint32_t)dc < len) {
+                if (fdc == 0) { cx->destp = (uint64_t)(uintptr_t)d; cx->destCount = dc; cx->flagMask = mask; cx->flags = flags; cx->packHigh = ph; cx->step = step; cx->lzOffset = lzoff; return -2; }
+                len = (uint32_t)dc & 0xFFFF;
+            }
+            dc -= (int32_t)len;
+            if (len) { szs_copy_bytes(d, lzoff, len); d += len; }
+            step = 0;
+        } else if (step == 1) {
+            lzoff = (uint16_t)((((ph << 8) & 0xf00) | *src) + 1);
+            uint32_t k = ph >> 4;
             if (k != 0) {
-                if (!szs_copy(cx, k + 2)) return -2;
-            } else cx->step = 2;
+                uint32_t len = k + 2;
+                if ((uint32_t)dc < len) {
+                    if (fdc == 0) { cx->destp = (uint64_t)(uintptr_t)d; cx->destCount = dc; cx->flagMask = mask; cx->flags = flags; cx->packHigh = ph; cx->step = step; cx->lzOffset = lzoff; return -2; }
+                    len = (uint32_t)dc & 0xFFFF;
+                }
+                dc -= (int32_t)len;
+                if (len) { szs_copy_bytes(d, lzoff, len); d += len; }
+                step = 0;
+            } else step = 2;
         } else {
-            if (cx->flagMask == 0) {
-                cx->flags = *src++;
-                cx->flagMask = 0x80;
+            if (mask == 0) {
+                flags = *src++;
+                mask = 0x80;
                 if (--n == 0) break;
             }
-            if ((cx->flags & cx->flagMask) == 0) {
-                cx->packHigh = *src;
-                cx->step = 1;
+            if ((flags & mask) == 0) {
+                ph = *src;
+                step = 1;
             } else {
-                uint8_t *d = (uint8_t *)(uintptr_t)cx->destp;
-                *d = *src;
-                cx->destp++;
-                cx->destCount -= 1;
+                *d++ = *src;
+                dc -= 1;
             }
-            cx->flagMask >>= 1;
+            mask >>= 1;
         }
         if (--n == 0) break;
         src++;
     }
-    if (cx->destCount == 0 && cx->forceDestCount == 0 && 0x20 < n) return -1;
-    return cx->destCount;
+    cx->destp = (uint64_t)(uintptr_t)d;
+    cx->destCount = dc;
+    cx->flagMask = mask;
+    cx->flags = flags;
+    cx->packHigh = ph;
+    cx->step = step;
+    cx->lzOffset = lzoff;
+    if (dc == 0 && fdc == 0 && 0x20 < n) return -1;
+    return dc;
 }
 // sead::ParallelSZSDecompressor::DecompThread::calc_(long) natively - the decoder threads' work (virtual: hooked; the
 // streamDecomp it calls directly is not), 1.0.0 0xb628b4 / 1.4.1 0x97e420, the same 30 instructions in both
@@ -1056,7 +1342,10 @@ void odyssey_native_120_boot(void) {
     }
     {   // the pause menu open (pause_appear / pause_kill): its view not widened
         uint64_t pa = main->base + (v141 ? 0x495830 : 0x4ea240), pk = main->base + (v141 ? 0x4958b0 : 0x4ea2a8);
-        if ((original_pause_appear = dispatch_lookup(pa)) && (original_pause_kill = dispatch_lookup(pk))) {
+        uint64_t su = main->base + (v141 ? 0x6c7810 : 0x9597d4);
+        if ((original_state_update = dispatch_lookup(su)) && (original_pause_appear = dispatch_lookup(pa)) &&
+            (original_pause_kill = dispatch_lookup(pk))) {
+            hle_override(su, state_update, "Odyssey pause menu: still up");
             hle_override(pa, pause_appear, "Odyssey pause menu: open");
             hle_override(pk, pause_kill, "Odyssey pause menu: closed");
         }
@@ -1102,11 +1391,12 @@ void odyssey_native_120_boot(void) {
     uint64_t title = loader_find_symbol("_ZNK14TitleMenuScene8drawMainEv");
     uint64_t calc = loader_find_symbol("_ZN4sead15GameFrameworkNx9procCalc_Ev");
     uint64_t controller = loader_find_symbol("_ZN4sead13ControllerMgr4calcEv");
+    look_at_camera = loader_find_symbol("_ZN2al15getLookAtCameraEPKNS_10IUseCameraEi");
     texture_allocator = loader_find_symbol("_ZN3agl3utl23DynamicTextureAllocator9sInstanceE");
     texture_calc = loader_find_symbol("_ZN3agl3utl23DynamicTextureAllocator4calcEv");
     prepare_graphics = loader_find_symbol("_ZN2al18updateGraphicsPrevEPNS_5SceneE");
-    if (odyssey_motion_enabled())
-        camera_matrix = loader_find_symbol("_ZNK4sead12LookAtCamera14doUpdateMatrixEPNS_8Matrix34IfEE");
+    camera_matrix_any = loader_find_symbol("_ZNK4sead12LookAtCamera14doUpdateMatrixEPNS_8Matrix34IfEE");
+    if (odyssey_motion_enabled()) camera_matrix = camera_matrix_any;
     original_game_movement = dispatch_lookup(game_move);
     original_draw = dispatch_lookup(draw);
     original_movement = dispatch_lookup(movement);

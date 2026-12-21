@@ -72,7 +72,7 @@ static struct {
     float depth_range[16][2];
     float blend_color[4];
     uint32_t stencil_ref[2], stencil_mask[2], stencil_vmask[2];
-    bool prim_restart;
+    bool prim_restart, depth_clamp;
     uint32_t restart_index;
     uint64_t copy_row_stride, copy_image_stride;
 } st;
@@ -376,9 +376,11 @@ static id<MTLTexture> view_texture(NvnTexture *t, const NvnTextureView *v, bool 
     if (base.textureType != MTLTextureTypeCube && base.textureType != MTLTextureTypeCubeArray && ly0 >= base.arrayLength)
         ly0 = base.arrayLength - 1;  // (the game may ask for a layer the texture has not)
     NSUInteger nly = (v->setmask & 2) && v->num_layers ? v->num_layers : base.arrayLength - ly0;
-    if (base.textureType == MTLTextureTypeCube || base.textureType == MTLTextureTypeCubeArray) nly = 6;
+    if (!render && (base.textureType == MTLTextureTypeCube || base.textureType == MTLTextureTypeCubeArray) &&
+        !((v->setmask & 2) && v->num_layers)) nly = 6;
     MTLTextureType type = base.textureType;
-    if (render && (type == MTLTextureType2DArray || type == MTLTextureTypeCube) && nly == 1) type = MTLTextureType2D;
+    if (render && (type == MTLTextureType2DArray || type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray) && nly == 1)
+        type = MTLTextureType2D;
     if (lv0 + nlv > base.mipmapLevelCount) nlv = base.mipmapLevelCount - lv0;
     if (pf == base.pixelFormat && lv0 == 0 && nlv == base.mipmapLevelCount && ly0 == 0 && type == base.textureType)
         return base;
@@ -390,7 +392,7 @@ static id<MTLTexture> view_texture(NvnTexture *t, const NvnTextureView *v, bool 
     NSUInteger ns = type == MTLTextureType2D ? 1 : nly;
     // The game may ask for a layer a texture has not (a clear in the intro); Metal asserts on an out-of-range slice
     // range. A cube's slices are its faces (6 per cube): its range is arrayLength * 6 and must stay whole cubes.
-    NSUInteger max_slices = (type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray) ? base.arrayLength * 6 : base.arrayLength;
+    NSUInteger max_slices = (base.textureType == MTLTextureTypeCube || base.textureType == MTLTextureTypeCubeArray) ? base.arrayLength * 6 : base.arrayLength;
     if (ly0 >= max_slices) ly0 = max_slices - 1;
     if (ly0 + ns > max_slices) ns = max_slices - ly0;
     if ((type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray) && (ly0 % 6 || ns % 6)) { ly0 = 0; ns = max_slices >= 6 ? 6 : max_slices; }
@@ -994,6 +996,12 @@ static id<MTLSamplerState> sampler_for(NvnSamplerDesc *d) {
         }
     }
     sd.sAddressMode = modes[0]; sd.tAddressMode = modes[1]; sd.rAddressMode = modes[2];
+    if (d->border[0] > 0.5f && d->border[1] > 0.5f && d->border[2] > 0.5f)
+        sd.borderColor = MTLSamplerBorderColorOpaqueWhite;
+    else if (d->border[3] > 0.5f)
+        sd.borderColor = MTLSamplerBorderColorOpaqueBlack;
+    else
+        sd.borderColor = MTLSamplerBorderColorTransparentBlack;
     sd.lodMinClamp = d->lod_min;
     sd.lodMaxClamp = d->lod_max > 1000 ? FLT_MAX : d->lod_max;
     if (d->max_aniso > 1) sd.maxAnisotropy = (NSUInteger)fminf(d->max_aniso, 16);
@@ -1177,20 +1185,36 @@ static void resolve_feedback(Prog *pr) {
             end_pass();
             id<MTLTexture> src = renderer_texture(t, nil, true);
             id<MTLTexture> dst = copies[key];
-            if (!dst || dst.width != src.width || dst.height != src.height || dst.pixelFormat != src.pixelFormat) {
-                MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:src.pixelFormat width:src.width
-                                                                                           height:src.height mipmapped:NO];
-                d.textureType = src.textureType == MTLTextureType2DMultisample ? MTLTextureType2DMultisample : MTLTextureType2D;
+            if (!dst || dst.width != src.width || dst.height != src.height || dst.depth != src.depth ||
+                dst.arrayLength != src.arrayLength || dst.mipmapLevelCount != src.mipmapLevelCount ||
+                dst.textureType != src.textureType || dst.pixelFormat != src.pixelFormat) {
+                MTLTextureDescriptor *d = [MTLTextureDescriptor new];
+                d.textureType = src.textureType;
+                d.pixelFormat = src.pixelFormat;
+                d.width = src.width;
+                d.height = src.height;
+                d.depth = src.depth;
+                d.arrayLength = src.arrayLength;
+                d.mipmapLevelCount = src.mipmapLevelCount;
                 d.sampleCount = src.sampleCount;
                 d.usage = MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
                 d.storageMode = MTLStorageModePrivate;
                 dst = [dev newTextureWithDescriptor:d];
                 copies[key] = dst;
             }
+            NSUInteger slices = (src.textureType == MTLTextureTypeCube || src.textureType == MTLTextureTypeCubeArray)
+                                ? src.arrayLength * 6 : src.arrayLength;
             id<MTLBlitCommandEncoder> b = [cb() blitCommandEncoder];
-            [b copyFromTexture:src sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
-                    sourceSize:MTLSizeMake(src.width, src.height, 1) toTexture:dst destinationSlice:0 destinationLevel:0
-             destinationOrigin:MTLOriginMake(0, 0, 0)];
+            for (NSUInteger sl = 0; sl < slices; sl++) {
+                for (NSUInteger lv = 0; lv < src.mipmapLevelCount; lv++) {
+                    NSUInteger lw = src.width >> lv; if (!lw) lw = 1;
+                    NSUInteger lh = src.height >> lv; if (!lh) lh = 1;
+                    NSUInteger ld = src.depth >> lv; if (!ld) ld = 1;
+                    [b copyFromTexture:src sourceSlice:sl sourceLevel:lv sourceOrigin:MTLOriginMake(0, 0, 0)
+                            sourceSize:MTLSizeMake(lw, lh, ld) toTexture:dst destinationSlice:sl destinationLevel:lv
+                     destinationOrigin:MTLOriginMake(0, 0, 0)];
+                }
+            }
             [b endEncoding];
             feedback_tex[nfeedback] = t;
             feedback_copy[nfeedback++] = dst;
@@ -1312,6 +1336,8 @@ static void bind_cbufs(int stage, ShaderInfo *si) {
                 e[1] = (uint32_t)(st.sbuf[stage][i].addr >> 32);
                 e[2] = (uint32_t)st.sbuf[stage][i].size;
             }
+            float max_pt = 64.0f;
+            memcpy(&drv[0x610 / 4], &max_pt, sizeof max_pt);  // maxPointSize (#231)
             uint64_t size = si->cbuf_size[0] > sizeof drv ? sizeof drv : (si->cbuf_size[0] ? si->cbuf_size[0] : 256);
             uint64_t off = ring_alloc(drv, size);
             if (stage == 0) [enc setVertexBuffer:ring offset:off atIndex:0];
@@ -1892,6 +1918,7 @@ static void draw(CmdRec *r, bool indexed) {
     bool ccw = st.poly[1] == 1;
     [enc setFrontFacingWinding:(ccw != vkey.flip_y) ? MTLWindingCounterClockwise : MTLWindingClockwise];
     [enc setTriangleFillMode:st.poly[2] == 1 ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
+    [enc setDepthClipMode:st.depth_clamp ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
     {   // polygon offset (decals on floors: without it they z-fight). Enables: bit 2 = fill (NVN PolygonOffsetEnable)
         static float last[3] = {0, 0, 0};
         float f[3] = {0, 0, 0};
@@ -2525,6 +2552,9 @@ static void exec_list(uint64_t handle, int depth) {
             break;
         case CMD_SET_DEPTH_RANGES:
             for (uint64_t i = 0; i < r->x[1] && r->x[0] + i < 16; i++) memcpy(st.depth_range[r->x[0] + i], (uint8_t *)x + i * 8, 8);
+            break;
+        case CMD_SET_DEPTH_CLAMP:
+            st.depth_clamp = r->x[0] != 0;
             break;
         case CMD_SET_BLEND_COLOR: memcpy(st.blend_color, x, 16); break;
         case CMD_SET_STENCIL: {

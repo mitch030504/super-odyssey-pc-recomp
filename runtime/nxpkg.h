@@ -35,7 +35,14 @@ bool nxpkg_extract_romfs_patched(NxPkg *base, NxPkg *update, const char *out, vo
                                  char *why, size_t why_size);
 
 // Copies the folder `dir` (e.g. "MovieData") out of a RomFS image file into the folder out (created).
+// Pass NULL or "" for `dir` to extract the entire RomFS root.
 bool romfs_image_extract_dir(const char *image, const char *dir, const char *out, char *why, size_t why_size);
+
+// Whether the package carries a Manual (HtmlDocument) NCA (e.g., Super Mario Odyssey's Action Guide).
+bool nxpkg_has_manual(NxPkg *p);
+
+// Extracts the Manual (HtmlDocument) NCA's verified RomFS files into the folder `dir` (created).
+bool nxpkg_extract_manual(NxPkg *p, const char *dir, char *why, size_t why_size);
 
 #ifdef __cplusplus
 }

@@ -312,20 +312,30 @@ class Module:
             return False
 
         try:
+            # Replay address materialization (ADRP/ADR/ADD-imm) and step start->cmp ONCE, then snapshot GP
+            # registers so each switch case only restores the snapshot and steps cmp->br_pc (5-10x faster lifting).
+            for r in range(29):
+                mu.reg_write(A.UC_ARM64_REG_X0 + r, SCRATCH_MEM + 0x80000)
+            mu.reg_write(A.UC_ARM64_REG_SP, SCRATCH_MEM + 0x80000)
+            a2 = entry
+            while a2 < start:
+                w2 = self.word(a2)
+                if (w2 & 0x1F000000) == 0x10000000 or (w2 & 0xFF800000) == 0x91000000:
+                    mu.emu_start(a2, 0, count=1)
+                a2 += 4
+            if not step_to(start, cmp):
+                return None
+            snap_regs = [mu.reg_read(A.UC_ARM64_REG_X0 + r) for r in range(29)]
+            snap_x29 = mu.reg_read(A.UC_ARM64_REG_X29)
+            snap_x30 = mu.reg_read(A.UC_ARM64_REG_X30)
+            snap_sp = mu.reg_read(A.UC_ARM64_REG_SP)
             for i in range(count):
-                for r in range(29):
-                    mu.reg_write(A.UC_ARM64_REG_X0 + r, SCRATCH_MEM + 0x80000)
-                mu.reg_write(A.UC_ARM64_REG_SP, SCRATCH_MEM + 0x80000)
-                # replay address materialization (ADRP/ADR/ADD-imm) from the function entry, so table
-                # bases computed before loops or branches are known
-                a2 = entry
-                while a2 < start:
-                    w2 = self.word(a2)
-                    if (w2 & 0x1F000000) == 0x10000000 or (w2 & 0xFF800000) == 0x91000000:
-                        mu.emu_start(a2, 0, count=1)
-                    a2 += 4
-                if not step_to(start, cmp):
-                    return None
+                if i:
+                    for r in range(29):
+                        mu.reg_write(A.UC_ARM64_REG_X0 + r, snap_regs[r])
+                    mu.reg_write(A.UC_ARM64_REG_X29, snap_x29)
+                    mu.reg_write(A.UC_ARM64_REG_X30, snap_x30)
+                    mu.reg_write(A.UC_ARM64_REG_SP, snap_sp)
                 self._set_index(mu, idx_regs, i)
                 if not step_to(cmp, br_pc):
                     return None
@@ -437,7 +447,7 @@ class Module:
         sites = self.sites
         # (a mid site at the entry: it wraps f_X_original too, see Sites.wrap_entry, as the instruction is in the body)
         mid = {a: s for a, s in (sites.mid if sites else {}).items() if entry <= a < end}
-        out = [f'void {fname(entry)}(Cpu *c) {{']
+        out = [f'void {fname(entry)}(Cpu * __restrict__ c) {{']
         if entry in hle:
             out.append(f'    {sanitize(hle[entry])}(c);')
             out.append('}')
@@ -466,9 +476,9 @@ class Module:
             refs.add(t)
             return f'__attribute__((musttail)) return {fname(t)}(c);'
 
-        # Functions with jump tables also get the all-instruction fallback: a table whose emulation
-        # missed some cases then still reaches the right instruction instead of aborting.
-        all_labels = bool(tables)
+        # Only emit labels at every 4-byte instruction when an unresolved 'all' indirect jump requires L_dispatch
+        # (resolved jump tables no longer shatter every basic block into 1-instruction blocks).
+        all_labels = any(v == 'all' for v in tables.values()) or bool(os.environ.get('ODYSSEY_GEN_ALL_LABELS'))
         if all_labels:
             labels = set(range(entry, end, 4))
         last = None
@@ -524,7 +534,10 @@ class Module:
                 if jt:
                     cases = ' '.join(f'case {hx(t)}: goto L_{t:x};' for t in jt)
                     out.append(f'    switch ({ins.target}) {{ {cases} default: break; }}')
-                    out.append(f'    c->pc = {ins.target}; goto L_dispatch;')
+                    if all_labels:
+                        out.append(f'    c->pc = {ins.target}; goto L_dispatch;')
+                    else:
+                        out.append(f'    c->pc = {ins.target}; __attribute__((musttail)) return rt_dispatch(c);')
                     continue
                 out.append(f'    c->pc = {ins.target}; __attribute__((musttail)) return rt_dispatch(c);')
             elif k == 'ret':
@@ -558,7 +571,7 @@ def wrap_original(entry, body, wrapper):
     """Intercept direct and indirect calls while keeping the original callable."""
     body = list(body)
     original = fname(entry) + '_original'
-    body[0] = f'static void {original}(Cpu *c) {{'
+    body[0] = f'static void {original}(Cpu * __restrict__ c) {{'
     body += [f'void {wrapper}(Cpu *, GuestFn);',
              f'void {fname(entry)}(Cpu *c) {{ {wrapper}(c, {original}); }}']
     return body

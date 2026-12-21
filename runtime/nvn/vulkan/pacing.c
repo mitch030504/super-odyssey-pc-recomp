@@ -176,6 +176,13 @@ static void *pw_thread(void *arg) {
         note(k, t, r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR);
         pw_done = k;
         tries = 0;
+        // Streamline / driver interposers wrap vkQueuePresentKHR so vkWaitForPresentKHR always times out:
+        // stop polling on a realtime-priority thread once 8 consecutive presents fail with 0 shown.
+        if (st.shown == 0 && st.lost >= 8) {
+            g_pw_enabled = false;
+            LOG("[display] present timing disabled: vkWaitForPresentKHR unsupported on active swapchain\n");
+            break;
+        }
     }
     return NULL;
 }

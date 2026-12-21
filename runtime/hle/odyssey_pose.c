@@ -9,6 +9,7 @@
 #include "../rt.h"
 #include "../odyssey_pose.h"
 #include "../nvn/rqueue.h"
+#include "../wide512.h"
 
 enum {
     MAX_MODELS = 512, MAX_TRACKS = 8, MAX_SAMPLES = 256, MAX_BONES = 512, MAX_SLOTS = 4,
@@ -38,9 +39,16 @@ typedef struct {
 // A bone's matrix at the last tick as a shape block holds it (three rows of four: the 4x4's first three columns and
 // the translation), and what this draw shows in its place
 typedef struct { uint64_t hash; float key[12], val[12]; } Rigid;
+enum { PAL_HASH_SIZE = 2048 };  // power of 2: open-addressing map (start_addr -> palette index)
+typedef struct { uint64_t start; uint16_t pi; } PalHashEnt;
 struct OdysseyPoseFrame {
     unsigned count;
     Palette *palettes[MAX_SAMPLES];
+    PalHashEnt pal_hash[PAL_HASH_SIZE];
+    uint64_t pal_min, pal_max;
+    // Every palette's slots in a row, for the AVX-512 search (wide512.h): slot s of palette i at [i * MAX_SLOTS + s],
+    // its first address and the one after its last; an empty slot never matches (lo all ones, hi 0).
+    uint64_t span_lo[(MAX_SAMPLES + 1) * MAX_SLOTS], span_hi[(MAX_SAMPLES + 1) * MAX_SLOTS];
     unsigned rigid_cap, rigid_count;  // (cap: a power of two, open addressing by hash)
     Rigid *rigid;
 };
@@ -441,8 +449,27 @@ void odyssey_pose_draw(Cpu *c, float lead) {
         if (!frame) {
             frame = calloc(1, sizeof *frame);
             if (!frame) { free(palette); return; }
+            frame->pal_min = UINT64_MAX;
         }
+        uint16_t pi = (uint16_t)frame->count;
         frame->palettes[frame->count++] = palette;
+        for (unsigned s = 0; s < MAX_SLOTS; s++) {  // (and the next palette's as empty: the search goes 8 at a time)
+            uint64_t st = palette->addresses[s];
+            frame->span_lo[pi * MAX_SLOTS + s] = st ? st : UINT64_MAX;
+            frame->span_hi[pi * MAX_SLOTS + s] = st ? st + palette->size : 0;
+            frame->span_lo[(pi + 1) * MAX_SLOTS + s] = UINT64_MAX;
+            frame->span_hi[(pi + 1) * MAX_SLOTS + s] = 0;
+        }
+        for (unsigned s = 0; s < MAX_SLOTS; s++) {
+            uint64_t st = palette->addresses[s];
+            if (!st) continue;
+            if (st < frame->pal_min) frame->pal_min = st;
+            if (st + palette->size > frame->pal_max) frame->pal_max = st + palette->size;
+            uint32_t h = (uint32_t)(((st >> 6) * 0x9E3779B97F4A7C15ull) >> 53) & (PAL_HASH_SIZE - 1);
+            for (unsigned p = 0; p < 32; p++, h = (h + 1) & (PAL_HASH_SIZE - 1)) {
+                if (!frame->pal_hash[h].start) { frame->pal_hash[h].start = st; frame->pal_hash[h].pi = pi; break; }
+            }
+        }
         if (frame->count == MAX_SAMPLES) break;
     }
     uint64_t t1 = plat_now_ns();
@@ -514,8 +541,30 @@ const float *odyssey_pose_render_rigid(const void *block, uint64_t size) {
 }
 
 const void *odyssey_pose_render_palette(uint64_t address, uint64_t size) {
-    if (!render_frame) return NULL;
+    if (!render_frame || !render_frame->count) return NULL;
+    if (address < render_frame->pal_min || address >= render_frame->pal_max) return NULL;
     log_asks++;
+    // Fast O(1) exact-start hash lookup (covers ~99% of uniform palette binds)
+    uint32_t h = (uint32_t)(((address >> 6) * 0x9E3779B97F4A7C15ull) >> 53) & (PAL_HASH_SIZE - 1);
+    for (unsigned probe = 0; probe < 32; probe++, h = (h + 1) & (PAL_HASH_SIZE - 1)) {
+        uint64_t st = render_frame->pal_hash[h].start;
+        if (!st) break;
+        if (st == address) {
+            const Palette *p = render_frame->palettes[render_frame->pal_hash[h].pi];
+            if (size <= p->size) { log_hits++; return p->data; }
+        }
+    }
+    // A bind that starts inside a palette, or - most of them, every vertex-stage constant block in the palettes'
+    // part of the heap - in none. AVX-512: 8 slots a step over the frame's row of them instead of a walk through
+    // every palette (4.2% of the render thread in New Donk City at 120 FPS, where each draw asks).
+    if (wide512_on() && address + size >= address) {
+        int at = wide512_range_find_avx512(render_frame->span_lo, render_frame->span_hi,
+                                           (render_frame->count * MAX_SLOTS + 7) & ~7u, address, address + size);
+        if (at < 0) return NULL;
+        const Palette *p = render_frame->palettes[at / MAX_SLOTS];
+        log_hits++;
+        return p->data + (address - p->addresses[at % MAX_SLOTS]);
+    }
     for (unsigned i = 0; i < render_frame->count; i++) {
         const Palette *p = render_frame->palettes[i];
         for (unsigned j = 0; j < MAX_SLOTS; j++) {

@@ -19,12 +19,20 @@ static uint64_t code_mem;
 // The game's code for the menu's language (settings.c g_language_codes): the region it ships that language in
 static const char *game_code(const char *lang) {
     static const struct { const char *lang, *code; } map[] = {
-        {"ja", "JPja"}, {"en-US", "USen"}, {"es", "EUes"}, {"fr", "EUfr"}, {"de", "EUde"}, {"it", "EUit"},
-        {"nl", "EUnl"}, {"ru", "EUru"}, {"ko", "KRko"}, {"zh-CN", "CNzh"}, {"zh-TW", "TWzh"},
+        {"ja", "JPja"}, {"en-US", "USen"}, {"es", "EUes"}, {"es-419", "USes"}, {"fr", "EUfr"}, {"de", "EUde"},
+        {"it", "EUit"}, {"nl", "EUnl"}, {"ru", "EUru"}, {"ko", "KRko"}, {"zh-CN", "CNzh"}, {"zh-TW", "TWzh"},
     };
     for (size_t i = 0; i < sizeof map / sizeof *map; i++)
         if (!strcmp(lang, map[i].lang)) return map[i].code;
     return NULL;
+}
+
+// The language the game is told the system has (am.c GetDesiredLanguage, hid_set.c GetLanguageCode). Korean came with a
+// game update: 1.0.0 has no KRko text or fonts, and crashed in its font setup at every start (a Korean PC with no save
+// yet, or Korean chosen) - English there. The menu itself stays Korean.
+const char *odyssey_system_language(void) {
+    const char *l = settings_language();
+    return !strcmp(l, "ko") && !loader_main_is_v141() ? "en-US" : l;
 }
 
 static void set_language(Cpu *c, uint64_t holder, uint64_t str) {
@@ -56,6 +64,11 @@ void hle__ZN14GameDataHolder44readFromSaveDataBufferCommonFileOnlyLanguageEv(Cpu
                        ? game_code(settings_language()) : NULL;
     if (g_settings.language == LANG_PT_BR)
         LOG("[language] %s\n", localization_ptbr_message());
+    if (code && !strcmp(code, "KRko") && !loader_main_is_v141()) {
+        // (see odyssey_system_language)
+        LOG("[language] this game version has no Korean: the save's language kept\n");
+        code = NULL;
+    }
     if (code) {
         if (!code_mem) code_mem = (uint64_t)(uintptr_t)hle_alloc(0x40);
         memcpy((void *)(uintptr_t)code_mem, code, strlen(code) + 1);

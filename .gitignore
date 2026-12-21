@@ -10,6 +10,8 @@ generated-*/
 !/fonts/README.md
 # build output, caches, saves and settings
 build/
+# each release's binaries, for naming crash reports' backtraces (tools/release.sh, tools/symbolize.py)
+/release-binaries/
 /cache/
 save/
 /*.bat

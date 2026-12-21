@@ -231,3 +231,40 @@ The same recording, Handheld mode, 60 FPS asked, 2 s windows of the ride (38 win
 
 Not covered: a session played by hand on the Deck, other hardware.
 
+## Steam Deck Docked, 2026-12-04 (the reads that only look, from a finished copy)
+
+The same recording with the Deck's first-start settings (Docked: the game renders its scene at 1600x900, Handheld
+1280x720), the Deck in its dock on a 1080p screen, 2 s windows of the ride:
+
+| Build | Docked | Handheld |
+| --- | --- | --- |
+| 1.2.3 | 39-61, mean 54.4-54.5; 9 of 36 windows under 50 | 45-61, mean 58.9-59.4 |
+| + CPU edits handed back without waiting for the GPU | 39-61, mean 55.9-56.5; 5-7 under 50 | |
+| + the damage rows and the single texels from the newest finished copy | 54-61, mean 59.4-59.6; none under 50 | 59-61, mean 60.5 |
+| (the readback off, `ODYSSEY_PAINT_CPU_READBACK=0`: poison then hurts where none is shown) | 59-61, mean 59.7 | |
+
+- Where the time went (`ODYSSEY_VK_PROF=1`, `ODYSSEY_LOG_PAINT_SYNC=1`): the labeling pass's CPU edits waited for
+  the GPU at each hand-back (`renderer_paint_cpu_written`: ~5 ms, ~35 a second). The upload goes into a later
+  submission, which runs after everything handed to the GPU before it, so ending the submission is all the order
+  needs (a map last written on the compute queue still waits; `ODYSSEY_PAINT_EDIT_WAIT=1`: always waits).
+- Then the waits moved to the reads: the game redraws the 372x372 damage map about once a frame there and
+  `attackSensor` (rows) and `getColorFromLinearTexture` (texels) read it just after, each waiting ~2.5 ms for the
+  GPU to get through the 1600x900 scene before the map. Sending the frame in smaller parts did not help
+  (`ODYSSEY_ARRIVAL_SUBMIT=20`/`40`: mean 56.5/56.1) - the GPU is busy, not waiting for work - and where the scene is
+  busiest the GPU is over a frame behind, so even last frame's copy waited ~4 ms.
+- Those reads only look at the map, so they now take the newest copy the GPU has finished (exec.c `paint_copy_sent`:
+  at most 3 frames old - in the rides 1 frame, a few 0 or 3), the way the fog map is read. The labeling pass, which
+  edits the map and hands it back, asks with a refresh first and still gets the map as of its ask.
+  `ODYSSEY_PAINT_LAG=0`: off.
+- Checks on the Deck (Docked): `ODYSSEY_PAINT_SYNC_VERIFY=1` - 76,000 row and 56,000 texel asks ahead of the queue the
+  same as behind it, copies at the write and left-out readbacks all equal, 0 different; it also makes the exact copy
+  for each lagged answer: 202 of 360 differed from it, ~370 bytes each of the map's 553,536 (one frame of the
+  poison moving). `ODYSSEY_PAINT_MID_VERIFY=1` (the lag off with it): 50,000 answers inside a list the same.
+  Mario's position once a second through the ride (`[ride] tick`, `ODYSSEY_GAMEPLAY_CATCHUP=0`): the same 81
+  positions with the lag on and off.
+- 1.0.0, Spewart's arena on the Deck, Docked, catch-up clock off (Cappy thrown seven times, then up the path): the
+  same pictures with the lag on and off at frames 4000-5470 - 3 hearts at 5200, 2 at 5470, the same path cleared.
+
+Not covered: the PC (its GPU finishes the map before the read, so the lagged answer is rarely taken), a session
+played by hand.
+

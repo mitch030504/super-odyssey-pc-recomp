@@ -608,9 +608,9 @@ void updater_install(void) {
 
 // The new version, told to wait for this process to end (updater_startup), then this one ends normally (settings saved)
 void updater_restart(void) {
-    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 8];
+    wchar_t exe[MAX_PATH], cmd[MAX_PATH + 32];
     if (!GetModuleFileNameW(NULL, exe, MAX_PATH)) return;
-    _snwprintf(cmd, MAX_PATH + 8, L"\"%ls\"", exe);
+    _snwprintf(cmd, MAX_PATH + 32, plat_configure_mode() ? L"\"%ls\" --configure" : L"\"%ls\"", exe);
     wchar_t pid[32];
     _snwprintf(pid, 32, L"%lu", GetCurrentProcessId());
     SetEnvironmentVariableW(L"ODYSSEY_WAIT_PID", pid);
@@ -761,15 +761,20 @@ void updater_install(void) {
 // The new AppImage, told to wait for this process to end (updater_startup), then this one ends (settings saved)
 void updater_restart(void) {
     const char *ai = getenv("APPIMAGE");
-    if (!ai || *ai != '/') return;
+    char exe[1024];
+    if (!ai || *ai != '/') {
+        if (!plat_exe_path(exe, sizeof exe)) return;
+        ai = exe;
+    }
     char pid[32];
     snprintf(pid, sizeof pid, "%d", (int)getpid());
     setenv("ODYSSEY_WAIT_PID", pid, 1);
     unsetenv("ODYSSEY_UPDATE_TEST_ZIP");  // (a test's update happens once)
     unsetenv("ODYSSEY_UPDATE_TEST_AUTO");
-    char *const argv[] = {(char *)ai, NULL};
+    char *const argv_cfg[] = {(char *)ai, (char *)"--configure", NULL};
+    char *const argv_std[] = {(char *)ai, NULL};
     pid_t child;
-    int err = posix_spawn(&child, ai, NULL, NULL, argv, environ);
+    int err = posix_spawn(&child, ai, NULL, NULL, plat_configure_mode() ? argv_cfg : argv_std, environ);
     unsetenv("ODYSSEY_WAIT_PID");
     if (err) { set_state(UPD_FAILED, "Couldn't start the new version. Start the game again yourself."); return; }
     LOG("[update] restarting\n");

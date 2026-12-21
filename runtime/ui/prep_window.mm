@@ -46,6 +46,7 @@ static void prep_init(SDL_Renderer *r) {
     ImGuiStyle &s = ImGui::GetStyle();
     ImGui::StyleColorsDark();
     s.Colors[ImGuiCol_WindowBg] = ImVec4(0, 0, 0, 0);
+    theme_pick(false);
     s.Colors[ImGuiCol_Text] = kTextV;
     s.WindowBorderSize = 0;
     ImGui::SetCurrentContext(keep);
@@ -112,7 +113,7 @@ extern "C" void prep_window_draw(SDL_Renderer *r, const char *phase, int done, i
     {   // the bar: the menu's row surface, filled white, a hairline round it
         ImVec2 p(pad, ImGui::GetCursorScreenPos().y);
         float bw = io.DisplaySize.x - 2 * pad, bh = 14, f = total ? (float)done / (float)total : 0;
-        dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), theme_u32(kSurfaceV), 4);
+        dl->AddRectFilled(p, ImVec2(p.x + bw, p.y + bh), theme_u32(kBoxV), 4);
         if (f > 0) dl->AddRectFilled(p, ImVec2(p.x + bw * f, p.y + bh), theme_u32(kTextV, 0.9f), 4);
         dl->AddRect(p, ImVec2(p.x + bw, p.y + bh), theme_u32(kLineV), 4);
         ImGui::Dummy(ImVec2(bw, bh));
@@ -127,7 +128,8 @@ extern "C" void prep_window_draw(SDL_Renderer *r, const char *phase, int done, i
     ImGui::PopFont();
     ImGui::End();
     ImGui::Render();
-    SDL_SetRenderDrawColor(r, 0, 0, 0, 255);  // (the menu's black)
+    const ImVec4 bg = kPanelV;  // (the menu's page: its dark words were drawn on black)
+    SDL_SetRenderDrawColor(r, (Uint8)(bg.x * 255), (Uint8)(bg.y * 255), (Uint8)(bg.z * 255), 255);
     SDL_RenderClear(r);
     prep_render(ImGui::GetDrawData());
     ImGui::SetCurrentContext(keep);

@@ -42,18 +42,24 @@ typedef struct {
 static void comp_main(Str *s, uint32_t omap);  // (the HDR composite's main: below)
 
 static void sp(Str *s, const char *fmt, ...) {
+    if (!s->buf) {
+        s->cap = 4096;
+        s->buf = malloc(s->cap);
+    }
     va_list ap, ap2;
     va_start(ap, fmt);
     va_copy(ap2, ap);
-    int n = vsnprintf(NULL, 0, fmt, ap);
+    size_t avail = s->cap - s->len;
+    int n = vsnprintf(s->buf + s->len, avail, fmt, ap);
     va_end(ap);
-    if (s->len + n + 1 > s->cap) {
-        s->cap = (s->len + n + 1) * 2;
+    if (n < 0) { va_end(ap2); return; }
+    if ((size_t)n >= avail) {
+        s->cap = (s->len + (size_t)n + 1) * 2;
         s->buf = realloc(s->buf, s->cap);
+        vsnprintf(s->buf + s->len, (size_t)n + 1, fmt, ap2);
     }
-    vsnprintf(s->buf + s->len, n + 1, fmt, ap2);
     va_end(ap2);
-    s->len += n;
+    s->len += (size_t)n;
 }
 
 typedef struct {
@@ -932,19 +938,26 @@ static void emit_tex(Ctx *c, uint64_t w, bool bindless) {
     } else if (lod_mode == 1) {
         strcpy(lod, ", level(0)");
     }
+    char aoffi_expr[192] = "";
     if (aoffi) {
         c->reg_used[pr] = 1;
-        sprintf(off, ", int2(int(r%d << 28) >> 28, int(r%d << 24) >> 28)", pr, pr);
+        // MSL sample(..., int2 offset) requires a compile-time constant; shift UVs by texel offset for runtime AOFFI (#231).
+        if (ncoord == 2)
+            sprintf(aoffi_expr, " + float2(float(int(r%d << 28) >> 28), float(int(r%d << 24) >> 28)) / float2(max(t%d.get_width(), 1u), max(t%d.get_height(), 1u))",
+                    pr, pr, slot, slot);
+        else if (ncoord == 3)
+            sprintf(aoffi_expr, " + float3(float(int(r%d << 28) >> 28), float(int(r%d << 24) >> 28), float(int(r%d << 20) >> 28)) / float3(max(t%d.get_width(), 1u), max(t%d.get_height(), 1u), max(t%d.get_depth(), 1u))",
+                    pr, pr, pr, slot, slot, slot);
         pr++;
     }
     if (dc) { c->reg_used[pr] = 1; sprintf(dref, "as_type<float>(r%d)", pr); pr++; }
     const char *vec = ncoord == 1 ? "" : ncoord == 2 ? "float2" : "float3";
     char call[1024];
     if (dc)
-        sprintf(call, "float4(t%d.sample_compare(s%d, %s(%s)%s%s, %s%s%s))", slot, slot, vec, coords, array ? ", " : "",
+        sprintf(call, "float4(t%d.sample_compare(s%d, %s(%s)%s%s%s, %s%s%s))", slot, slot, vec, coords, aoffi_expr, array ? ", " : "",
                 layer, dref, lod, off);
     else
-        sprintf(call, "t%d.sample(s%d, %s(%s)%s%s%s%s)", slot, slot, vec, coords, array ? ", " : "", layer, lod, off);
+        sprintf(call, "t%d.sample(s%d, %s(%s)%s%s%s%s%s)", slot, slot, vec, coords, aoffi_expr, array ? ", " : "", layer, lod, off);
     write_tex_result(c, slot, call, mask, d, RZ, false, false);
 }
 
@@ -1085,8 +1098,7 @@ static int bindless_index(Ctx *c, uint32_t pc, int hreg) {
 }
 
 // TMML / TMML.B: the level of detail a sample at the coordinates would use, in fixed point with 8 fractional bits:
-// x = the level accessed (clamped), y = the computed one (signed). GLSL only (textureQueryLod; fragment shaders):
-// Odyssey's sparkle / dust effects. MSL keeps failing on it as an unknown instruction.
+// x = the level accessed (clamped), y = the computed one (signed), in fragment shaders.
 static void emit_tmml(Ctx *c, uint64_t w, uint32_t pc, bool bindless) {
     int d = (int)bits(w, 0, 8), a = (int)bits(w, 8, 8), ttype = (int)bits(w, 28, 3);
     uint32_t mask = (uint32_t)bits(w, 31, 4);
@@ -1110,13 +1122,10 @@ static void emit_tmml(Ctx *c, uint64_t w, uint32_t pc, bool bindless) {
         const char *vt = ncoord[ttype] == 1 ? "" : ncoord[ttype] == 2 ? "vec2" : "vec3";
         sp(&c->body, "    { vec2 lod_ = textureQueryLod(t%d, %s(%s));\n", slot, vt, co);
     } else {
+        // MSL calculate_clamped_lod / calculate_unclamped_lod return scalar float and take no array layer (#231).
         const char *mt = ncoord[ttype] == 1 ? "" : ncoord[ttype] == 2 ? "float2" : "float3";
-        char lay[64] = "";
-        if (ttype == 1 || ttype == 3 || ttype == 7) {  // array layer: MSL takes it after the coords
-            c->reg_used[a] = 1;
-            sprintf(lay, ", uint(r%d)", a);
-        }
-        sp(&c->body, "    { float2 lod_ = t%d.calculate_unclamped_lod(s%d, %s(%s)%s);\n", slot, slot, mt, co, lay);
+        sp(&c->body, "    { float2 lod_ = float2(t%d.calculate_clamped_lod(s%d, %s(%s)), t%d.calculate_unclamped_lod(s%d, %s(%s)));\n",
+           slot, slot, mt, co, slot, slot, mt, co);
     }
     int r = d;
     if ((mask & 1) && r != RZ) { c->reg_used[r] = 1; sp(&c->body, "      r%d = uint(max(lod_.x, 0.0f) * 256.0f);\n", r); }
@@ -1580,17 +1589,17 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
     } else if (OPM(0x1400000000000000ull, 0xfc00000000000000ull)) {  // ISCADD32I
         sprintf(t, "((%s << %du) + 0x%08xu)", R(a), (int)bits(w, 53, 5), (uint32_t)bits(w, 20, 32));
         set_reg(c, d, t);
-    } else if (c->glsl && (OPM(0x5bd0000000000000ull, 0xfff8000000000000ull) || OPM(0x4bd0000000000000ull, 0xfff0000000000000ull) ||
-                           OPM(0x36d0000000000000ull, 0xfef8000000000000ull))) {
+    } else if (OPM(0x5bd0000000000000ull, 0xfff8000000000000ull) || OPM(0x4bd0000000000000ull, 0xfff0000000000000ull) ||
+               OPM(0x36d0000000000000ull, 0xfef8000000000000ull)) {
         // LEA (lo): d = (a << scale) + b, .NEG negates a, .X adds the carry, .CC sets it (64-bit address math)
         bool neg = bits(w, 45, 1), x = bits(w, 46, 1), wcc = bits(w, 47, 1);
         if (x || wcc) c->uses_cc = true;
-        sp(&c->body, "    { uint64_t sum = uint64_t(%s%s << %du) + uint64_t(%s)%s;\n", neg ? "-" : "", R(a), (int)bits(w, 39, 5),
-           B(false), x ? " + uint64_t(cc)" : "");
+        sp(&c->body, "    { ulong sum = ulong(%s%s << %du) + ulong(%s)%s;\n", neg ? "-" : "", R(a), (int)bits(w, 39, 5),
+           B(false), x ? " + ulong(cc)" : "");
         if (wcc) sp(&c->body, "      cc = uint(sum >> 32);\n");
         if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = uint(sum);\n", d); }
         sp(&c->body, "    }\n");
-    } else if (c->glsl && (OPM(0x5bd8000000000000ull, 0xfff8000000000000ull) || OPM(0x1800000000000000ull, 0xfc00000000000000ull))) {
+    } else if (OPM(0x5bd8000000000000ull, 0xfff8000000000000ull) || OPM(0x1800000000000000ull, 0xfc00000000000000ull)) {
         // LEA.HI: d = b + bits [32 - scale, 64 - scale) of the 64-bit offset c:a (reg39 high, a low), .NEG / .X / .CC
         bool cb = (w >> 60) == 1;
         int scale = cb ? (int)bits(w, 51, 5) : (int)bits(w, 28, 5);
@@ -1598,9 +1607,9 @@ static void emit_insn(Ctx *c, uint64_t w, uint32_t pc) {
         char bb[128];
         const char *base = cb ? cbuf_ref(c, (int)bits(w, 34, 5), bits(w, 20, 14) * 4, NULL, bb) : R((int)bits(w, 20, 8));
         if (x || wcc) c->uses_cc = true;
-        sp(&c->body, "    { uint64_t off = (uint64_t(%s) << 32) | uint64_t(%s);%s\n", R((int)bits(w, 39, 8)), R(a),
-           neg ? " off = uint64_t(0) - off;" : "");
-        sp(&c->body, "      uint64_t sum = uint64_t(%s) + uint64_t(uint(off >> %du))%s;\n", base, 32 - scale, x ? " + uint64_t(cc)" : "");
+        sp(&c->body, "    { ulong off = (ulong(%s) << 32) | ulong(%s);%s\n", R((int)bits(w, 39, 8)), R(a),
+           neg ? " off = ulong(0) - off;" : "");
+        sp(&c->body, "      ulong sum = ulong(%s) + ulong(uint(off >> %du))%s;\n", base, 32 - scale, x ? " + ulong(cc)" : "");
         if (wcc) sp(&c->body, "      cc = uint(sum >> 32);\n");
         if (d != RZ) { c->reg_used[d] = 1; sp(&c->body, "      r%d = uint(sum);\n", d); }
         sp(&c->body, "    }\n");
@@ -2401,8 +2410,9 @@ static ShaderInfo *glsl_finish(Ctx *c, bool any_branch, bool dbg) {
             const char *e = getenv("ODYSSEY_SOFT_RADIUS");
             sp(&s, "const float SOFT_R = %.3f;\n", e ? (float)atof(e) : 2.0f);
         }
-        sp(&s, "const vec2 SOFT_DISC[8] = vec2[8](vec2(-0.613, 0.617), vec2(0.170, -0.040), vec2(-0.299, 0.792),\n"
-               "    vec2(0.645, 0.493), vec2(-0.651, 0.718), vec2(0.421, 0.027), vec2(-0.818, -0.410), vec2(0.020, -0.931));\n"
+        // Isotropic 8-tap Vogel spiral disc (even 4-quadrant coverage, eliminates directional shadow shimmer, #203)
+        sp(&s, "const vec2 SOFT_DISC[8] = vec2[8](vec2( 0.250,  0.000), vec2(-0.319,  0.292), vec2( 0.049, -0.557),\n"
+               "    vec2( 0.431,  0.499), vec2(-0.742, -0.130), vec2( 0.654, -0.509), vec2(-0.228,  0.872), vec2(-0.483, -0.841));\n"
                "float softRot() { return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853; }\n"
                "float softShadow(sampler2DShadow src, vec3 p, vec4 rs) {\n"
                "    vec2 texel = 1.0 / vec2(textureSize(src, 0));\n"
@@ -3015,13 +3025,28 @@ ShaderInfo *maxwell_translate(const uint8_t *blob, size_t max_size, int stage, c
         c->nblk = end + 4;
         // Ordered blocks: the switch in a loop made one merge of every register's value from every block (each jump
         // goes back through the loop): Odyssey's largest fragment shader (~35,700 instructions, 1,419 blocks, all
-        // jumps forward) took NVIDIA's compiler 147 s and ~11 GB, AMD's longer. Instead each block is
-        // `if (pc == n) { pc = n + 1; do { ... } while (false); }` in code order: a jump sets pc and leaves its block,
-        // the blocks after it check pc in the same pass, a jump back takes another pass of the loop. Only for programs
-        // of many blocks (their caches are the ones that change). ODYSSEY_ORDERED_BLOCKS=<n>: from n blocks (0: never).
+        // jumps forward) took NVIDIA's compiler 147 s and ~11 GB, AMD's longer. Even small fragment shaders with
+        // discard (`KIL`) in a non-entry block (3 blocks: heat haze fs c70e592a5c1fa568, with `continue` inside
+        // `if (p0)` falling through to `case 1u: discard;`) hit a 380-490 ms/frame (2 FPS) NVIDIA driver stall on
+        // RTX 2060 / 3070 Ti / 3080 Ti / 4050 Laptop (#308/#310/#317) when emitted as `switch (pc)` inside the
+        // `guard` loop; ordered blocks drop it straight back to 60 FPS while keeping >95% of the pipeline seed valid.
+        // Instead each block is `if (pc == n) { pc = n + 1; do { ... } while (false); }` in code order: a jump sets
+        // pc and leaves its block, the blocks after it check pc in the same pass, a jump back takes another pass of
+        // the loop. ODYSSEY_ORDERED_BLOCKS=<n>: from n blocks (0: never; default 256, plus fragment shaders with
+        // discard in a non-entry block).
+        bool kil_in_later_blk = false;
+        if (stage == STAGE_FRAGMENT && next >= 2) {
+            for (size_t i = 0; i < end; i++) {
+                if (i % 4 == 0) continue;
+                if (blk_of[i] != 0xFFFF && blk_of[i] > 0 && (((const uint64_t *)code)[i] & 0xfff0000000000000ull) == 0xe330000000000000ull) {
+                    kil_in_later_blk = true;
+                    break;
+                }
+            }
+        }
         static long ordered_min = -1;
         if (ordered_min < 0) ordered_min = getenv("ODYSSEY_ORDERED_BLOCKS") ? atol(getenv("ODYSSEY_ORDERED_BLOCKS")) : 256;
-        c->ordered = ordered_min > 0 && next >= ordered_min;
+        c->ordered = ordered_min > 0 && (next >= ordered_min || kil_in_later_blk);
         c->nblocks = next;
     }
     // GLSL: a forward BRA over code that holds no label becomes an if block around that code, closed right before the

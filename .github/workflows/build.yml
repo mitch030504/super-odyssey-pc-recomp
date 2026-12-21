@@ -70,8 +70,8 @@ jobs:
       # The Windows-specific runtime parts, natively on this real Windows machine (no GPU, no game files): the guest
       # window's aliases and reboot reset, sockets woken by a reboot, files deletable after a close and a reboot, and
       # Wine detection being off (make test-win-native). Before the package: a broken one fails the run in minutes.
-      - name: Native Windows runtime tests (make test-win-native)
-        run: make test-win-native
+      - name: Native Windows runtime tests (make test-win-native test-nsz)
+        run: make test-win-native test-nsz
       # Settings > Online's SMOO-Plus download and install, again with the parts only this machine has: WinHTTP
       # (runtime/updater.c's download_https_file) and Windows' own tar.exe (bsdtar, Windows 10 1803 and later), which
       # runtime/smoo_install.c's extractor names by its absolute path - not one found on the PATH, where this shell's
@@ -146,6 +146,42 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: linux-appimage
+          path: build/dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
+
+  linux-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache the AppImage downloads
+        uses: actions/cache@v4
+        with:
+          path: build/linux/src
+          key: linux-arm64-src-${{ hashFiles('tools/linux/build_deps.sh', 'tools/linux/package.sh') }}
+      - name: Build container tag
+        id: container-image
+        run: echo "tag=localhost/superodysseyrecomp-build:arm64-$(sha256sum tools/linux/Containerfile | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Cache the build container image
+        id: container-cache
+        uses: actions/cache@v4
+        with:
+          path: build/linux/image-arm64.tar
+          key: linux-image-arm64-${{ hashFiles('tools/linux/Containerfile') }}
+      - name: Load the build container image
+        if: steps.container-cache.outputs.cache-hit == 'true'
+        run: podman load -i build/linux/image-arm64.tar && rm -f build/linux/image-arm64.tar
+      - name: AppImage (tools/linux/appimage.sh aarch64)
+        run: tools/linux/appimage.sh aarch64
+      - name: Save the build container image
+        if: steps.container-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p build/linux
+          podman save -o build/linux/image-arm64.tar "${{ steps.container-image.outputs.tag }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-appimage
           path: build/dist/*.AppImage
           if-no-files-found: error
           retention-days: 30

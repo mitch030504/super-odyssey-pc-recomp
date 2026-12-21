@@ -167,6 +167,8 @@ void kbprompts_note_device(bool keyboard) {
     g_last_kb = keyboard;
 }
 
+bool kbprompts_on_keyboard(void) { return g_last_kb == 1; }
+
 static int pad_style(void) {
     extern int input_pad_family(void);  // runtime/hle/input.c: 1 Xbox, 2 PlayStation, 0 Nintendo / other
     int f = input_pad_family();
@@ -183,6 +185,10 @@ static int wanted_style(void) {
     }
 }
 
+// The game's prompts' style (menu.mm native_page: its footer names the same buttons): 0 the game's own (Nintendo),
+// 1 keyboard, 2 Xbox, 3 PlayStation
+int kbprompts_style(void) { return wanted_style(); }
+
 bool kbprompts_active(void) {
     if (g_ever) return true;
     int st = wanted_style();
@@ -193,13 +199,19 @@ bool kbprompts_active(void) {
     return true;
 }
 
+// The generation: the bindings' signature, the second player's style (bits 2-3), the style (0-1) and, with keyboard
+// icons, whether they are the menus' (bit 4): in the game's menus the mouse and keys have their own controls (#130,
+// hle/input.c input_menu_controls), so A shows as the left button, B as the right one, the stick as the mouse moving.
 uint32_t kbprompts_generation(void) {
     uint32_t h = 2166136261u;  // the bindings' signature: a rebind redraws the icons
     for (int i = 0; i < BIND_KEY_COUNT; i++) h = (h ^ (uint16_t)g_bind_key[i]) * 16777619u;
     for (int i = 0; i < BIND_PAD_COUNT; i++) h = (h ^ (uint16_t)bind_prompt_host(i)) * 16777619u;
     int family = input_cappy_family();
     unsigned second = family == 1 ? STYLE_XBOX : family == 2 ? STYLE_PLAYSTATION : STYLE_GAME;
-    return (h << 4 | second << 2 | (uint32_t)wanted_style()) | 0x80000000u;
+    extern bool input_menu_controls(void);
+    int style = wanted_style();
+    unsigned menu = style == STYLE_KEYBOARD && input_menu_controls();
+    return (h << 5 | menu << 4 | second << 2 | (uint32_t)style) | 0x80000000u;
 }
 
 uint16_t kbprompts_cappy_code(uint16_t code) {
@@ -404,6 +416,21 @@ static void mouse(Canvas *c, float x0, float y0, float x1, float y1, bool lr) {
     }
 }
 
+// the mouse moving (the menus' "Select" / "Move Cursor"): a small mouse with an arrow on each side of it
+static void mouse_arrows(Canvas *c, float x0, float y0, float x1, float y1) {
+    float w = x1 - x0, h = y1 - y0, s = fminf(w, h), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    float bh = s * 0.56f, bw = bh * 0.64f, top = cy - bh / 2;
+    rrect(c, cx - bw / 2, top, cx + bw / 2, top + bh, bw * 0.48f, FILL);
+    float seam = fmaxf(1.5f, bw * 0.07f), split = top + bh * 0.42f;
+    rrect(c, cx - bw / 2, split - seam / 2, cx + bw / 2, split + seam / 2, 0, CUT);
+    rrect(c, cx - seam / 2, top, cx + seam / 2, split, 0, CUT);
+    float r = s * 0.1f, gap = s * 0.05f;
+    arrow(c, cx, top - gap - r * 0.7f, r, 0, FILL);
+    arrow(c, cx, top + bh + gap + r * 0.7f, r, 1, FILL);
+    arrow(c, cx - bw / 2 - gap - r * 0.7f, cy, r, 2, FILL);
+    arrow(c, cx + bw / 2 + gap + r * 0.7f, cy, r, 3, FILL);
+}
+
 // an input bound to a mouse button or the wheel (input_bind.h BIND_MOUSE_*): the mouse, that button cut out of it (the
 // wheel: an arrow beside it, up or down; the side buttons: a mark on its left side)
 static void mouse_button(Canvas *c, float x0, float y0, float x1, float y1, int code) {
@@ -454,7 +481,7 @@ enum {
     G_STICK = 27, G_LSTICK, G_RSTICK, G_STICK_PRESS, G_LSTICK_PRESS, G_RSTICK_PRESS,
     G_COUNT
 };
-static void draw_glyph(Canvas *c, int g, float x0, float y0, float x1, float y1) {
+static void draw_glyph(Canvas *c, int g, float x0, float y0, float x1, float y1, bool menu) {
     static const int8_t key_of[G_COUNT] = {
         [G_UP] = BIND_UP + 1, [G_DOWN] = BIND_DOWN + 1, [G_LEFT] = BIND_LEFT + 1, [G_RIGHT] = BIND_RIGHT + 1,
         [G_PLUS] = BIND_PLUS + 1, [G_MINUS] = BIND_MINUS + 1, [G_STICK_PRESS] = BIND_LSTICK + 1,
@@ -463,6 +490,19 @@ static void draw_glyph(Canvas *c, int g, float x0, float y0, float x1, float y1)
         [G_B] = BIND_B + 1, [G_X] = BIND_X + 1, [G_Y] = BIND_Y + 1, [G_L] = BIND_L + 1, [G_R] = BIND_R + 1,
         [G_ZL] = BIND_ZL + 1, [G_ZR] = BIND_ZR + 1,
     };
+    if (menu) switch (g) {  // the menus' own controls (#130): A the left button, B the right one, moving the mouse
+    case G_A: case G_POS_A: mouse_button(c, x0, y0, x1, y1, BIND_MOUSE_LEFT); return;
+    case G_B: case G_POS_B: mouse_button(c, x0, y0, x1, y1, BIND_MOUSE_RIGHT); return;
+    case G_STICK: case G_LSTICK: case G_STICK_UD: case G_LSTICK_UD: mouse_arrows(c, x0, y0, x1, y1); return;
+    case G_RSTICK: mouse_button(c, x0, y0, x1, y1, BIND_MOUSE_MIDDLE); return;  // (the wheel: the map's zoom)
+    case G_POS_YA: {
+        float w = x1 - x0, k = fminf(w * 0.48f, y1 - y0), cy = (y0 + y1) / 2;
+        keycap(c, x0, cy - k / 2, x0 + k, cy + k / 2, g_bind_key[BIND_Y], true);
+        mouse_button(c, x1 - k, cy - k / 2, x1, cy + k / 2, BIND_MOUSE_LEFT);
+        return;
+    }
+    default: break;
+    }
     switch (g) {
     case G_STICK: case G_LSTICK: stick_keys(c, x0, y0, x1, y1, false); return;
     case G_STICK_UD: case G_LSTICK_UD: stick_keys(c, x0, y0, x1, y1, true); return;
@@ -478,7 +518,7 @@ static void draw_glyph(Canvas *c, int g, float x0, float y0, float x1, float y1)
         if (g < 0 || g >= G_COUNT || !key_of[g]) return;
         // one key: a square cap (wider for a long name), centered in the box
         char name[16];
-        int sc = g_bind_key[key_of[g] - 1], k = key_name(sc, name, sizeof name);
+        int slot = key_of[g] - 1, sc = menu ? bind_menu_key(slot) : g_bind_key[slot], k = key_name(sc, name, sizeof name);
         float h = y1 - y0, w = x1 - x0, cw = fminf(w, k > 0 && strlen(name) > 2 ? w : h), cx = (x0 + x1) / 2;
         keycap(c, cx - cw / 2, y0, cx + cw / 2, y1, sc, false);
     }
@@ -663,7 +703,8 @@ static void build(uint32_t gen, uint32_t wb, uint32_t hb, uint8_t *out) {
         if (ix1 < 0) continue;
         memset(c.a, 0, (size_t)sw * sh * sizeof(float));
         int drawing_style = player ? (gen >> 2) & 3 : style;
-        if (drawing_style == STYLE_KEYBOARD) draw_glyph(&c, g, (float)ix0, (float)iy0, (float)ix1 + 1, (float)iy1 + 1);
+        if (drawing_style == STYLE_KEYBOARD)
+            draw_glyph(&c, g, (float)ix0, (float)iy0, (float)ix1 + 1, (float)iy1 + 1, !player && (gen >> 4 & 1));
         else if (drawing_style != STYLE_GAME)
             draw_pad_glyph(&c, g, (float)ix0, (float)iy0, (float)ix1 + 1, (float)iy1 + 1, drawing_style);
         bool any = false;
@@ -702,7 +743,7 @@ static void build(uint32_t gen, uint32_t wb, uint32_t hb, uint8_t *out) {
             bc4_encode(v, out + ((size_t)by * wb + bx) * 8);
         }
     free(img);
-    LOG("[prompts] %s icons drawn (%d)\n", style == STYLE_KEYBOARD ? "keyboard" : style == STYLE_XBOX ? "Xbox" :
+    LOG("[prompts] %s icons drawn (%d)\n", style == STYLE_KEYBOARD ? (gen >> 4 & 1 ? "keyboard (menus)" : "keyboard") : style == STYLE_XBOX ? "Xbox" :
         style == STYLE_PLAYSTATION ? "PlayStation" : "Nintendo / per-player", drawn);
 }
 
@@ -735,10 +776,11 @@ static void *prebuild_thread(void *arg) {
     int pad = pad_style();
     const int styles[3] = {STYLE_KEYBOARD, pad == STYLE_GAME ? STYLE_XBOX : pad, STYLE_GAME};
     for (int i = 0; i < 3; i++) sheet_build_store(base | (uint32_t)styles[i], NULL);
+    sheet_build_store(base | 0x10 | STYLE_KEYBOARD, NULL);  // (the keyboard's menu icons: play and menus switch often)
     return NULL;
 }
 static void prebuild_kick(uint32_t gen) {
-    uint32_t base = gen & ~3u;
+    uint32_t base = gen & ~0x13u;
     if (atomic_exchange(&g_prebuilt_base, base) == base) return;
     pthread_t t;
     if (pthread_create(&t, NULL, prebuild_thread, (void *)(uintptr_t)base) == 0) pthread_detach(t);

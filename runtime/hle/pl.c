@@ -9,6 +9,7 @@
 //     starts (Manjaro, Bazzite: #16)
 // .bfttf is the console's obfuscated TTF: 8-byte header (magic, size) then every u32 XORed with a fixed key.
 // .ttc collections get face 0 copied out as a standalone font (the game's font engine wants one sfnt).
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -62,46 +63,61 @@ static size_t bfttf_decode(uint8_t *d, size_t len) {
     return 0;
 }
 
-// .ttc -> face 0 as its own sfnt (table data copied, offsets rewritten)
-static uint8_t *ttc_face0(const uint8_t *f, size_t len, size_t *out_len) {
-    if (len < 16 || memcmp(f, "ttcf", 4)) return NULL;
-    uint32_t o = be32(f + 12);
-    if (o + 12 > len) return NULL;
-    uint32_t nt = (uint32_t)f[o + 4] << 8 | f[o + 5];
-    size_t total = 12 + 16 * nt;
-    for (uint32_t i = 0; i < nt; i++) total += (be32(f + o + 12 + 16 * i + 12) + 3) & ~3u;
-    uint8_t *out = calloc(1, total);
-    memcpy(out, f + o, 12);
-    size_t pos = 12 + 16 * nt;
-    for (uint32_t i = 0; i < nt; i++) {
-        const uint8_t *e = f + o + 12 + 16 * i;
-        uint32_t off = be32(e + 8), n = be32(e + 12);
-        if ((size_t)off + n > len) { free(out); return NULL; }
-        memcpy(out + 12 + 16 * i, e, 8);  // tag, checksum
-        put32(out + 12 + 16 * i + 8, (uint32_t)pos);
-        put32(out + 12 + 16 * i + 12, n);
-        memcpy(out + pos, f + off, n);
-        pos += (n + 3) & ~3u;
+// Stream-read face 0 directly from a .ttc file so we never pull a 20+ MB collection into RAM twice.
+static uint8_t *ttc_face0_file(const char *path, size_t *out_len, bool *is_ttc) {
+    *is_ttc = false;
+    FILE *fp = fopen(path, "rb");
+    if (!fp) return NULL;
+    uint8_t hdr[16];
+    if (fread(hdr, 1, sizeof hdr, fp) != sizeof hdr || memcmp(hdr, "ttcf", 4) != 0) {
+        fclose(fp);
+        return NULL;
     }
+    *is_ttc = true;
+    uint32_t o = be32(hdr + 12);
+    uint8_t sfnt[12];
+    if (fseek(fp, (long)o, SEEK_SET) != 0 || fread(sfnt, 1, 12, fp) != 12) { fclose(fp); return NULL; }
+    uint32_t nt = ((uint32_t)sfnt[4] << 8) | sfnt[5];
+    if (!nt || nt > 512) { fclose(fp); return NULL; }
+    uint8_t *dir = malloc(16u * nt);
+    if (!dir || fread(dir, 1, 16u * nt, fp) != 16u * nt) { free(dir); fclose(fp); return NULL; }
+    size_t total = 12 + 16u * nt;
+    for (uint32_t i = 0; i < nt; i++) total += (be32(dir + 16u * i + 12) + 3u) & ~3u;
+    uint8_t *out = calloc(1, total);
+    if (!out) { free(dir); fclose(fp); return NULL; }
+    memcpy(out, sfnt, 12);
+    size_t pos = 12 + 16u * nt;
+    for (uint32_t i = 0; i < nt; i++) {
+        const uint8_t *e = dir + 16u * i;
+        uint32_t off = be32(e + 8), n = be32(e + 12);
+        memcpy(out + 12 + 16u * i, e, 8);  // tag, checksum
+        put32(out + 12 + 16u * i + 8, (uint32_t)pos);
+        put32(out + 12 + 16u * i + 12, n);
+        if (n && (fseek(fp, (long)off, SEEK_SET) != 0 || fread(out + pos, 1, n, fp) != n)) {
+            free(out); free(dir); fclose(fp); return NULL;
+        }
+        pos += (n + 3u) & ~3u;
+    }
+    free(dir);
+    fclose(fp);
     *out_len = total;
     return out;
 }
 
 static int load_one(const char *path, Font *ft) {
-    size_t len;
-    uint8_t *d = read_file(path, &len);
-    if (!d) return 0;
-    size_t n = strlen(path);
-    if (n > 6 && !strcasecmp(path + n - 6, ".bfttf")) {
-        len = bfttf_decode(d, len);
-        if (!len) { LOG("[pl] %s: not a valid .bfttf\n", path); free(d); return 0; }
-    } else if (len >= 4 && !memcmp(d, "ttcf", 4)) {
-        size_t l2;
-        uint8_t *f0 = ttc_face0(d, len, &l2);
-        free(d);
-        if (!f0) { LOG("[pl] %s: bad font collection\n", path); return 0; }
-        d = f0;
-        len = l2;
+    size_t len = 0;
+    bool is_ttc = false;
+    uint8_t *d = ttc_face0_file(path, &len, &is_ttc);
+    if (is_ttc) {
+        if (!d) { LOG("[pl] %s: bad font collection\n", path); return 0; }
+    } else {
+        d = read_file(path, &len);
+        if (!d) return 0;
+        size_t n = strlen(path);
+        if (n > 6 && !strcasecmp(path + n - 6, ".bfttf")) {
+            len = bfttf_decode(d, len);
+            if (!len) { LOG("[pl] %s: not a valid .bfttf\n", path); free(d); return 0; }
+        }
     }
     void *p = hle_alloc(len + 16);
     memcpy(p, d, len);
@@ -192,13 +208,20 @@ static void load_cjk(int type) {
 }
 
 // SharedFontType: 0 Standard, 1 ChineseSimple, 2 ChineseSimpleExt, 3 ChineseTraditional, 4 Korean, 5 NintendoExt
+// (one lock: these are called on the game's own threads, and load_fonts / load_cjk mark a font loaded before they read
+// it - a second thread asking at that moment got address 0 and size 0, and the game drew no text that run, as #235 and
+// #193 look)
+static pthread_mutex_t font_lock = PTHREAD_MUTEX_INITIALIZER;
 static const Font *font_for(uint64_t type) {
+    pthread_mutex_lock(&font_lock);
     load_fonts();
+    const Font *f = type == 5 && fonts[1].addr ? &fonts[1] : &fonts[0];
     if (type >= 1 && type <= 4) {
         load_cjk((int)type);
-        if (cjk[type].addr) return &cjk[type];
+        if (cjk[type].addr) f = &cjk[type];
     }
-    return type == 5 && fonts[1].addr ? &fonts[1] : &fonts[0];
+    pthread_mutex_unlock(&font_lock);
+    return f;
 }
 
 HLE_FUNC("_ZN2nn2pl22GetSharedFontLoadStateENS0_14SharedFontTypeE", pl_get_load_state) { c->x[0] = 1; }

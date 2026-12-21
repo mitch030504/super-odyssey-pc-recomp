@@ -320,6 +320,13 @@ static uint8_t *mod_archive_fill(int fd, const RomFile *rf, const ModFile *m, si
     if (on < 0) { const char *e = getenv("ODYSSEY_MOD_ARCHIVE_FILL"); on = !e || atoi(e) != 0; }
     size_t pl = strlen(rf->path);
     if (!on || pl < 4 || strcasecmp(rf->path + pl - 4, ".szs") || m->size > (64u << 20) || rf->size > (64u << 20)) return NULL;
+    // (the game's text and layout archives only, where a translation made for another game version lacks files the game
+    // needs. A model's or a stage's archive stays as the mod made it: a mod may leave a file out on purpose - #124's
+    // InitDitherAnim taken out of a model came back from the game's copy. ODYSSEY_MOD_ARCHIVE_FILL=all: every archive)
+    static int all = -1;
+    if (all < 0) { const char *e = getenv("ODYSSEY_MOD_ARCHIVE_FILL"); all = e && !strcmp(e, "all"); }
+    const char *p = rf->path[0] == '/' ? rf->path + 1 : rf->path;
+    if (!all && strncasecmp(p, "LocalizedData/", 14) && strncasecmp(p, "LayoutData/", 11)) return NULL;
     uint8_t *mraw = malloc(m->size ? m->size : 1), *oraw = malloc(rf->size ? rf->size : 1), *res = NULL;
     int hf = open(m->host, O_RDONLY);
     bool ok = hf >= 0 && pread(hf, mraw, m->size, 0) == (ssize_t)m->size && pread(fd, oraw, rf->size, (off_t)rf->off) == (ssize_t)rf->size;
@@ -431,9 +438,13 @@ static ssize_t romfs_read(int fd, uint8_t *dst, uint64_t size, uint64_t off) {
     uint64_t done = 0;
     while (done < size) {
         uint64_t o = off + done, n = size - done;
-        if (o >= ov[0].start) {  // appended region
-            int i = 0;
-            while (i < ov_n && !(o >= ov[i].start && o < ov[i].start + ((ov[i].size + 0xF) & ~0xFull))) i++;
+        if (o >= ov[0].start) {  // appended region (ov[].start is monotonically increasing: binary search)
+            int lo = 0, hi = ov_n;
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) >> 1;
+                if (ov[mid].start <= o) lo = mid; else hi = mid;
+            }
+            int i = (o >= ov[lo].start && o < ov[lo].start + ((ov[lo].size + 0xF) & ~0xFull)) ? lo : ov_n;
             if (i == ov_n) { memset(dst + done, 0, n); done += n; break; }
             uint64_t in = o - ov[i].start, avail = ((ov[i].size + 0xF) & ~0xFull) - in;
             if (n > avail) n = avail;
@@ -442,8 +453,15 @@ static ssize_t romfs_read(int fd, uint8_t *dst, uint64_t size, uint64_t off) {
                 r = in < ov[i].size ? (ssize_t)(n < ov[i].size - in ? n : ov[i].size - in) : 0;
                 memcpy(dst + done, ov[i].mem + in, (size_t)r);
             } else {
-                if (ov[i].fd < 0) ov[i].fd = open(ov[i].path, O_RDONLY);
-                r = in < ov[i].size ? pread(ov[i].fd, dst + done, n < ov[i].size - in ? n : ov[i].size - in, (off_t)in) : 0;
+                static pthread_mutex_t ov_fd_lock = PTHREAD_MUTEX_INITIALIZER;
+                int ofd = ov[i].fd;
+                if (ofd < 0) {
+                    pthread_mutex_lock(&ov_fd_lock);
+                    if (ov[i].fd < 0 && ov[i].path) ov[i].fd = open(ov[i].path, O_RDONLY);
+                    ofd = ov[i].fd;
+                    pthread_mutex_unlock(&ov_fd_lock);
+                }
+                r = (ofd >= 0 && in < ov[i].size) ? pread(ofd, dst + done, n < ov[i].size - in ? n : ov[i].size - in, (off_t)in) : 0;
             }
             if (r < 0) r = 0;
             if ((uint64_t)r < n) memset(dst + done + r, 0, n - r);

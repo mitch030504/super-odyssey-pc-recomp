@@ -31,7 +31,7 @@ enum { BIND_DEV_PAD, BIND_DEV_KEY };
 // Controller binding values: an SDL_GamepadButton, or the analog triggers as buttons
 enum { PADB_LTRIGGER = 26 /* SDL_GAMEPAD_BUTTON_COUNT */, PADB_RTRIGGER, PADB_HOST_COUNT };
 
-extern int16_t g_bind_pad[BIND_PAD_COUNT];  // PADB value per Switch button
+extern int16_t g_bind_pad[BIND_PAD_COUNT];  // PADB value per Switch button (-1 = none)
 extern int16_t g_bind_key[BIND_KEY_COUNT];  // SDL_Scancode per input (0 = none), or a mouse button (BIND_MOUSE_*)
 
 // Mouse buttons and the wheel as keyboard bindings: codes past SDL's scancodes (SDL_SCANCODE_COUNT = 512), so they bind,
@@ -45,6 +45,7 @@ const char *bind_pad_label(int host, int fam); // controller button in the pad f
 const char *bind_key_label(int scancode);
 int bind_label_family(void);                   // the connected controller's family
 void bind_reset(int dev);
+void bind_slot_reset(int dev, int slot);  // one input / extra action back to its default (what uses it now: swapped)
 bool bind_is_default(int dev);
 bool bind_is_default_slot(int dev, int slot);
 
@@ -53,6 +54,10 @@ bool bind_is_default_slot(int dev, int slot);
 #define BIND_CAPTURE_MS 5000
 void bind_capture_begin(int dev, int slot);
 void bind_capture_cancel(void);
+// Where the menu shows "None" next to the waiting binding, in window points: a click there clears it (the capture takes
+// every click before the menu sees it). w = 0: nowhere.
+void bind_capture_none_at(float x, float y, float w, float h);
+void bind_capture_clear(void);  // (the waiting binding to none: no button or key presses that Switch input, #298)
 // capturing: dev / slot (else -1), ms left
 bool bind_capture_active(int *dev, int *slot, int *ms_left);
 // Main thread, before anything else sees the event: true = consumed by a capture
@@ -70,6 +75,7 @@ int bind_pad_from_name(const char *name);
 
 // Button prompts (runtime/nvn/texpatch.c): the controller button now driving Switch input `slot` (BIND_A..)
 int bind_prompt_host(int slot);
+int bind_menu_key(int slot);  // (hle/bindings.c) a button's key in the game's menus: a mouse button for play there gives its default key
 
 // Extra actions with a button and a key of their own (settings.h spin_pad...): bind_capture_begin(BIND_DEV_ACT_PAD or
 // BIND_DEV_ACT_KEY, BIND_ACT_*) takes the next press for one of them (Esc cancels, Delete / Backspace clears it). A

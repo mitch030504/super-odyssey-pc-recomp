@@ -303,3 +303,25 @@ for _a in (0x700018c3c8, 0x700018c5ac, 0x700018c6c8):
     PATCHES[_a] = _tank_reset_gyro(0x7000835b20, 0xa8)
 for _a in (0x7000170b04, 0x7000170bb4, 0x7000170cd0):
     PATCHES_141[_a] = _tank_reset_gyro(0x70005abe10, 0xb0)
+
+
+# Sherm's aim speed (#165; Controls > "Sherm aim" sliders, runtime/hle/input.c odyssey_sherm_aim). Its updateCamera
+# normalizes the right stick (any tilt is full speed in that direction) and builds an aim velocity per axis, +0xdc
+# horizontal and +0xe0 vertical, that grows by a fixed step each update up to a top speed - different steps and tops for
+# the two axes - and then adds it to the aim angles (+0xd0, +0xd4): `ldp s2, s3, [x19, #0xd0]; fadd s0, s0, s3
+# (vertical); fadd s1, s1, s2 (horizontal)`. The velocity is scaled there, before each add: speed and build-up both
+# follow the slider, each axis its own; 100% is the game's own.
+def _sherm_aim(word, reg, axis):
+    def patch(gen, a):
+        w = struct.unpack_from('<I', gen.nso.image, a - gen.base)[0]
+        assert w == word, f'{a:#x}: {w:#x}'
+        code = ' '.join(gen.render_single(gen.lift(a), a, None, set()))
+        return (f'{{ extern float odyssey_sherm_aim(int); FP_SETS({reg}, VSF32({reg}) * odyssey_sherm_aim({axis})); }} '
+                f'{code}  /* {a:#x}: Sherm aim speed (#165) */')
+    return patch
+
+
+PATCHES[0x700018c554] = _sherm_aim(0x1e232800, 0, 1)      # fadd s0, s0, s3: vertical
+PATCHES[0x700018c558] = _sherm_aim(0x1e222821, 1, 0)      # fadd s1, s1, s2: horizontal
+PATCHES_141[0x7000170dd8] = _sherm_aim(0x1e232800, 0, 1)
+PATCHES_141[0x7000170ddc] = _sherm_aim(0x1e222821, 1, 0)

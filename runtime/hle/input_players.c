@@ -15,10 +15,17 @@ static SDL_Gamepad *cappy;
 static atomic_uint connected, requested;
 static atomic_bool request_pending;
 static atomic_bool assigned;
+// Two players started in the game (its "connect a controller" question, which nobody sees here): Cappy gets a
+// controller by itself, and gives it back when one player goes on (#286: two players chosen, the only controller still
+// Mario's). Not once the player has picked in Controls.
+static atomic_bool picked, auto_wanted, auto_release, auto_given;
 static atomic_int family;
 static atomic_uint_fast64_t buttons, presses;
 static atomic_int axes[4];
 static atomic_uint generation;
+static atomic_bool shake, joycons;
+bool input_cappy_pair(void) { return atomic_load(&joycons); }
+bool input_cappy_shake(void) { return atomic_load(&shake); }
 static _Thread_local uint64_t tick_buttons;
 static _Thread_local bool tick_active;
 static _Thread_local unsigned tick_generation;
@@ -29,19 +36,26 @@ static atomic_uint rumble_low, rumble_high;
 static atomic_bool rumble_pending;
 extern bool odyssey_native_120_enabled(void);
 extern void input_cappy_style_changed(void);
-extern void input_cappy_test_primary(uint32_t id);
 extern uint64_t renderer_present_count(void);
 static atomic_uint test_ids[2];
 bool input_cappy_test_device(uint32_t id) { return id && (id == test_ids[0] || id == test_ids[1]); }
 
 // Opt-in gameplay fixture: process-local virtual pads, never a physical device.
 // P2 moves at frames 4000-4300; disconnect/reconnect at 5500/5700.
+// ODYSSEY_CAPPY_TEST=solo (#286): one controller, Mario's, given to Cappy at frame 3000 - Mario on the keyboard.
+// =auto: one controller, never given: two players started from the keyboard must give it to Cappy.
+// Both press X at 4350 and hold the stick left to 4550: Cappy flies off, Mario stays.
 static void test_frame(void) {
-    static bool initialized, removed, restored;
+    static bool initialized, removed, restored, solo, solo_given;  // (solo: =solo or =auto)
     static SDL_Joystick *joystick;
     static SDL_VirtualJoystickDesc desc;
     static int enabled = -1;
-    if (enabled < 0) enabled = getenv("ODYSSEY_CAPPY_TEST") != NULL;
+    if (enabled < 0) {
+        const char *e = getenv("ODYSSEY_CAPPY_TEST");
+        enabled = e != NULL;
+        solo_given = e && !strcmp(e, "auto");
+        solo = solo_given || (e && !strcmp(e, "solo"));
+    }
     if (!enabled) return;
     if (!initialized) {
         initialized = true;
@@ -53,14 +67,24 @@ static void test_frame(void) {
         desc.name = "Private test Mario";
         test_ids[0] = SDL_AttachVirtualJoystick(&desc);
         if (test_ids[0]) SDL_OpenGamepad(test_ids[0]);
-        input_cappy_test_primary(test_ids[0]);
-        desc.product_id = 2; desc.name = "Private test Cappy";
-        test_ids[1] = SDL_AttachVirtualJoystick(&desc);
-        joystick = SDL_OpenJoystick(test_ids[1]);
-        input_cappy_assign(test_ids[1]);
-        LOG("[cappy-test] virtual controllers %u/%u\n", (unsigned)test_ids[0], (unsigned)test_ids[1]);
+        input_take_pad(test_ids[0]);
+        if (solo) {
+            test_ids[1] = test_ids[0];
+            joystick = SDL_OpenJoystick(test_ids[1]);
+        } else {
+            desc.product_id = 2; desc.name = "Private test Cappy";
+            test_ids[1] = SDL_AttachVirtualJoystick(&desc);
+            joystick = SDL_OpenJoystick(test_ids[1]);
+            input_cappy_assign(test_ids[1]);
+        }
+        LOG("[cappy-test] virtual controllers %u/%u%s\n", (unsigned)test_ids[0], (unsigned)test_ids[1], solo ? " (one)" : "");
     }
     uint64_t frame = renderer_present_count();
+    if (solo && !solo_given && frame >= 3000) {
+        solo_given = true;
+        input_cappy_assign(test_ids[1]);
+        LOG("[cappy-test] Mario's controller %u given to Cappy\n", (unsigned)test_ids[1]);
+    }
     if (!removed && frame >= 5500) {
         removed = true;
         if (joystick) SDL_CloseJoystick(joystick);
@@ -87,7 +111,9 @@ static void test_frame(void) {
                 frame >= 4300 && frame < 4400 ? -24000 : 0);
         }
         SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX,
-            !camera_test && ((frame >= 4000 && frame < 4300) || (frame >= 5800 && frame < 6000)) ? 24000 : 0);
+            !camera_test && ((frame >= 4000 && frame < 4300) || (frame >= 5800 && frame < 6000)) ? 24000 :
+            solo && frame >= 4350 && frame < 4550 ? -24000 : 0);
+        SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_NORTH, solo && frame >= 4350 && frame < 4356);
         SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_EAST,
             (frame >= 4050 && frame < 4110) || (frame >= 5850 && frame < 5890));
     }
@@ -103,19 +129,38 @@ int input_cappy_family(void) {
     }
     return forced < 0 ? atomic_load(&family) : forced;
 }
-void input_cappy_assign(uint32_t id) { atomic_store(&requested, id); atomic_store(&request_pending, true); }
+static void request(uint32_t id) { atomic_store(&requested, id); atomic_store(&request_pending, true); }
+static atomic_bool one_wanted;
+void input_cappy_assign(uint32_t id) {
+    atomic_store(&one_wanted, !id);
+    atomic_store(&picked, true);
+    atomic_store(&auto_given, false);
+    request(id);
+}
+void input_cappy_two_players(bool two) {  // (the game's thread; asked every frame while Cappy has no controller)
+    if (!two) { atomic_store(&auto_wanted, false); atomic_store(&auto_release, true); }  // (the pause menu's One Player)
+    else if (!atomic_load(&picked) && !atomic_load(&assigned)) atomic_store(&auto_wanted, true);
+}
+
+int input_cappy_players_wanted(void) {
+    if (atomic_load(&request_pending) || atomic_load(&auto_release)) return 0;
+    if (atomic_load(&connected)) return 2;
+    return atomic_exchange(&one_wanted, false) ? 1 : 0;
+}
 
 static void clear_sample(void) {
     atomic_fetch_add(&generation, 1);
     atomic_store(&buttons, 0);
     atomic_store(&presses, 0);
     atomic_store(&rumble_pending, false);
+    atomic_store(&shake, false);
     for (int i = 0; i < 4; i++) atomic_store(&axes[i], 0);
 }
 
 static void disconnect(void) {
     atomic_store(&connected, 0);
     clear_sample();
+    if (cappy) input_cappy_motion(NULL);
     if (cappy) { SDL_RumbleGamepad(cappy, 0, 0, 0); SDL_CloseGamepad(cappy); cappy = NULL; }
     input_cappy_style_changed();
 }
@@ -132,7 +177,9 @@ static void connect_pad(SDL_JoystickID id) {
     snprintf(reconnect_serial, sizeof reconnect_serial, "%s", serial ? serial : "");
     reconnect = true;
     atomic_store(&assigned, true);
+    atomic_store(&joycons, SDL_GetGamepadType(p) == SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR);
     atomic_store(&connected, id);
+    input_cappy_motion(p);
     SDL_SetGamepadPlayerIndex(p, 1);
     LOG("[cappy] controller assigned: %s (SDL %u)\n", SDL_GetGamepadName(p), id);
     input_cappy_style_changed();
@@ -148,6 +195,11 @@ static void read_pad(void) {
     uint64_t b = 0;
     for (int i = 0; i < BIND_PAD_COUNT; i++)
         if (g_bind_pad[i] >= 0 && g_bind_pad[i] < PADB_HOST_COUNT && (host >> g_bind_pad[i] & 1)) b |= 1ull << i;
+    // (the Shake button of Controls is Cappy's too: his controller shaken, not the button it is bound to)
+    int sh = g_settings.motion_shake_pad;
+    bool shaking = sh >= 0 && sh < PADB_HOST_COUNT && (host >> sh & 1);
+    atomic_store(&shake, shaking);
+    for (int i = 0; shaking && i < BIND_PAD_COUNT; i++) if (g_bind_pad[i] == sh) b &= ~(1ull << i);
     uint64_t before = atomic_exchange(&buttons, b);
     if (odyssey_native_120_enabled()) atomic_fetch_or(&presses, b & ~before);
     for (int pair = 0; pair < 2; pair++) {
@@ -159,16 +211,44 @@ static void read_pad(void) {
     }
 }
 
+// The unplugged Cappy controller, by its GUID and serial (or path)
+static bool reconnect_match(SDL_JoystickID id) {
+    SDL_GUID guid = SDL_GetGamepadGUIDForID(id);
+    if (memcmp(&guid, &reconnect_guid, sizeof guid)) return false;
+    SDL_Gamepad *p = SDL_GetGamepadFromID(id);
+    const char *serial = p ? SDL_GetGamepadSerial(p) : NULL;
+    const char *path = SDL_GetGamepadPathForID(id);
+    return !(reconnect_serial[0] ? (!serial || strcmp(serial, reconnect_serial)) :
+             (reconnect_path[0] && (!path || strcmp(path, reconnect_path))));
+}
+
+bool input_cappy_waits_for(uint32_t id) { return id && !cappy && reconnect && reconnect_match(id); }
+
 void input_cappy_service(uint32_t primary) {
     test_frame();
-    if (atomic_exchange(&request_pending, false)) {
-        uint32_t id = atomic_load(&requested);
-        if (!id || id != primary) {
-            atomic_store(&assigned, false);
-            reconnect = false;
-            disconnect();
-            if (id) connect_pad(id);
+    // (one player again, chosen in the game: Cappy's controller is Mario's again, whoever had given it. Not an unplugged
+    // one: the game goes on alone, and its return makes two again)
+    if (atomic_exchange(&auto_release, false) && (atomic_exchange(&auto_given, false) || atomic_load(&connected)))
+        atomic_store(&picked, false), request(0);
+    if (atomic_exchange(&auto_wanted, false) && !atomic_load(&picked) && !atomic_load(&assigned)) {
+        uint32_t id = input_pick_cappy_pad();
+        if (id) {
+            LOG("[cappy] two players: controller %u goes to Cappy\n", id);
+            atomic_store(&auto_given, true);
+            request(id);
         }
+    }
+    if (atomic_exchange(&request_pending, false)) {
+        uint32_t id = atomic_load(&requested), had = atomic_load(&connected);
+        atomic_store(&assigned, false);
+        reconnect = false;
+        disconnect();
+        if (id && id == primary) {  // Mario's controller: Mario moves to the keyboard or another one (#286)
+            input_release_pad_for_cappy(id);
+            primary = input_primary_id();
+        }
+        if (id) connect_pad(id);
+        else if (had && !primary) input_take_pad(had);  // (Mario had none: his again)
     }
     if (cappy && !SDL_GamepadConnected(cappy)) disconnect();
     if (!cappy && reconnect) {
@@ -176,14 +256,7 @@ void input_cappy_service(uint32_t primary) {
         SDL_JoystickID *ids = SDL_GetGamepads(&n);
         SDL_JoystickID match = 0;
         for (int i = 0; i < n; i++) {
-            if (ids[i] == primary) continue;
-            SDL_GUID guid = SDL_GetGamepadGUIDForID(ids[i]);
-            if (memcmp(&guid, &reconnect_guid, sizeof guid)) continue;
-            SDL_Gamepad *p = SDL_GetGamepadFromID(ids[i]);
-            const char *serial = p ? SDL_GetGamepadSerial(p) : NULL;
-            const char *path = SDL_GetGamepadPathForID(ids[i]);
-            if (reconnect_serial[0] ? (!serial || strcmp(serial, reconnect_serial)) :
-                (reconnect_path[0] && (!path || strcmp(path, reconnect_path)))) continue;
+            if (ids[i] == primary || !reconnect_match(ids[i])) continue;
             if (match) { match = 0; break; } // ambiguous: let the player choose again
             match = ids[i];
         }

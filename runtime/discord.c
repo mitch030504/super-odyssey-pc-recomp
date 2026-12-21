@@ -224,21 +224,47 @@ static const char *client_id(void) {
     return e && *e ? e : DISCORD_CLIENT_ID;
 }
 
+// Discord's answers, whole (the presence thread only). The handshake's READY carries the player's whole profile before
+// the word READY ({"cmd":"DISPATCH","data":{"v":1,"config":{..},"user":{..}},"evt":"READY"}): a plain profile is ~380
+// bytes, an avatar decoration, a nameplate or a server tag add 100-150 each. Kept in 512 bytes, "READY" fell past the
+// end for those players, and the game closed the connection without a word, every 15 s, for ever.
+static char g_reply[64 * 1024];
+
+// What the presence thread last found, logged once each time it changes (it tries every 15 s: no line every 15 s)
+enum { ST_NONE, ST_NO_DISCORD, ST_NO_ANSWER, ST_REFUSED, ST_NOT_READY, ST_CONNECTED };
+static int g_state = ST_NONE;
+static bool state_is_new(int s) {
+    bool n = s != g_state;
+    g_state = s;
+    return n;
+}
+
 // Connects and says hello; false: no Discord (or it refused this client id: *refused)
 static bool connect_discord(bool *refused) {
     *refused = false;
-    if (!conn_open()) return false;
-    char hello[128], reply[512];
+    if (!conn_open()) {
+        if (state_is_new(ST_NO_DISCORD))
+            LOG("[discord] no Discord app found on this computer (discord-ipc-0..9); trying again every 15 s\n");
+        return false;
+    }
+    char hello[128];
     snprintf(hello, sizeof hello, "{\"v\":1,\"client_id\":\"%s\"}", client_id());
-    bool broken;
-    int op = send_frame(0, hello) ? read_frame(5000, reply, sizeof reply, &broken) : -1;
-    if (op == 1 && strstr(reply, "\"READY\"")) {
+    bool broken = false;
+    g_reply[0] = 0;
+    int op = send_frame(0, hello) ? read_frame(5000, g_reply, sizeof g_reply, &broken) : -1;
+    if (op == 1 && strstr(g_reply, "\"READY\"")) {
+        state_is_new(ST_CONNECTED);
         LOG("[discord] connected: activity shown on the Discord profile\n");
         return true;
     }
     if (op == 2) {
         *refused = true;
-        LOG("[discord] Discord refused the connection: %.200s\n", reply);
+        if (state_is_new(ST_REFUSED)) LOG("[discord] Discord refused the connection: %.300s\n", g_reply);
+    } else if (op < 0) {
+        if (state_is_new(ST_NO_ANSWER))
+            LOG("[discord] Discord didn't answer the handshake (%s)\n", broken ? "the connection broke" : "no answer in 5 s");
+    } else if (state_is_new(ST_NOT_READY)) {
+        LOG("[discord] Discord's answer wasn't READY (opcode %d, %zu bytes): %.300s\n", op, strlen(g_reply), g_reply);
     }
     conn_close();
     return false;
@@ -252,11 +278,11 @@ static bool send_activity(const char *details, uint64_t start_unix, unsigned non
              "\"timestamps\":{\"start\":%llu},\"assets\":{\"large_image\":\"logo\",\"large_text\":\"" RT_APP_NAME "\"}}}}",
              nonce, my_pid(), d, (unsigned long long)start_unix);
     if (!send_frame(1, json)) return false;
-    char reply[512];
     bool broken;
-    int op = read_frame(5000, reply, sizeof reply, &broken);
+    g_reply[0] = 0;
+    int op = read_frame(5000, g_reply, sizeof g_reply, &broken);
     if (broken || op == 2) return false;
-    if (op == 1 && strstr(reply, "\"ERROR\"")) LOG("[discord] activity not accepted: %.200s\n", reply);
+    if (op == 1 && strstr(g_reply, "\"evt\":\"ERROR\"")) LOG("[discord] activity not accepted: %.300s\n", g_reply);
     else LOG("[discord] activity: %s\n", details);
     return true;
 }
@@ -267,11 +293,13 @@ static void *presence_thread(void *arg) {
     uint64_t next_try = 0;
     unsigned nonce = 0;
     char shown[256] = "";  // what Discord shows now ("": nothing yet on this connection)
+    if (!g_settings.discord_presence) LOG("[discord] off (Settings > Performance > Discord activity)\n");
     for (;;) {
         uint64_t now = plat_now_ns();
         if (!g_settings.discord_presence) {
             if (conn_is_open()) { conn_close(); LOG("[discord] off: activity cleared\n"); }
             next_try = 0;
+            g_state = ST_NONE;  // (turned on again: say again what it finds)
         } else {
             if (!conn_is_open() && now >= next_try) {
                 bool refused;
@@ -284,6 +312,7 @@ static void *presence_thread(void *arg) {
                 while (read_frame(0, NULL, 0, &broken) >= 0) {}  // (replies nobody waits for)
                 if (broken) {
                     conn_close();
+                    g_state = ST_NONE;
                     LOG("[discord] disconnected (Discord closed?)\n");
                     next_try = now + (uint64_t)5 * 1000000000ull;
                 } else {
