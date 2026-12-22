@@ -23,7 +23,8 @@ extern "C" {
 
 #define RT_APP_NAME "Super Odyssey PC Recomp SMOO"  // (window title, message boxes)
 // This fork's own places: it must never read, move or delete an upstream install's data (owner, 2026-12-01)
-#define RT_BUNDLE_ID "io.github.mitch030504.superodysseyrecompsmoo"  // macOS: the bundle id and the data folder's name
+// macOS: the bundle id and the data folder's name (alone on its line: tools/bundle_macos.sh reads it)
+#define RT_BUNDLE_ID "io.github.mitch030504.superodysseyrecompsmoo"
 #define RT_LINUX_DIR "super-odyssey-pc-recomp-smoo"  // Linux: the data folder's and the settings folder's name
 
 void rt_paths_init(void);         // first thing in main(), after plat_init
