@@ -14,7 +14,7 @@
 
 ## This fork: SMOO
 
-**Super Odyssey PC Recomp SMOO** (version **1.5.1.1**) is this fork's own app: upstream's **Super Odyssey PC Recomp
+**Super Odyssey PC Recomp SMOO** (version **1.5.2.1**) is this fork's own app: upstream's **Super Odyssey PC Recomp
 1.5.1** plus **SMOO-Plus SR-1.0.0**, online co-op for *Super Mario Odyssey*. It has its own name, its own data folder and
 its own updates ([Releases](https://github.com/mitch030504/super-odyssey-pc-recomp/releases)), so it never reads, moves
 or deletes an upstream install's data - both can sit on the same PC.

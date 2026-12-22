@@ -364,15 +364,16 @@ static void pick_device(void) {
 #ifdef _WIN32
     // AMD on Windows (#345, #342, #330, #321; RX 6800 / RX 6550M / 6900 XT / 6650 XT, driver 26.11.2): from 1.4.10 on the
     // GPU stops responding (TDR) during the LavaWorldHomeStage load. The only runtime change in 1.4.10 is the ordered-
-    // block emission (translate.c), used by default for fragment shaders with a discard in a non-entry block (the heat
-    // haze / steam shader). ODYSSEY_ORDERED_BLOCKS=0 plays cleanly, so ordered blocks are off by default on AMD here
+    // block emission (translate.c); the shader it hangs on is the one taking the discard rule (a fragment shader with a
+    // discard in a non-entry block, the heat haze / steam shader). The KIL rule off, large shaders (>= 256 blocks)
+    // still ordered, plays cleanly through the same load at 60 FPS: ordered blocks off only for the discard rule
     // (set in the environment, so the shader preparation's own processes get them too). ODYSSEY_GPU_QUIRKS=0: not
     // applied (tests).
     {
         const char *q = getenv("ODYSSEY_GPU_QUIRKS");
         if (g_vk.props.vendorID == 0x1002 && driver.driverID == VK_DRIVER_ID_AMD_PROPRIETARY && !(q && !atoi(q))) {
-            setenv("ODYSSEY_ORDERED_BLOCKS", "0", 0);
-            LOG("[vk] AMD on Windows: ordered shader blocks off (the GPU stops responding otherwise, #345)\n");
+            setenv("ODYSSEY_ORDERED_KIL", "0", 0);
+            LOG("[vk] AMD on Windows: ordered shader blocks off for the discard rule (the GPU stops responding otherwise, #345)\n");
         }
     }
 #endif
@@ -912,6 +913,14 @@ static void create_device(void) {
     vk_xess_enable_features(&f, &f11, &f12, &f13);
 #endif
     g_vk.storage_write_without_format = b->shaderStorageImageWriteWithoutFormat;
+    {
+        const char *e = getenv("ODYSSEY_VIEWPORT_CUT");  // (0 / 1: tests)
+        VkPhysicalDeviceDriverProperties d = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
+        VkPhysicalDeviceProperties2 p2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &d};
+        vkGetPhysicalDeviceProperties2(g_vk.phys, &p2);
+        g_vk.viewport_cut = e ? atoi(e) != 0 : d.driverID == VK_DRIVER_ID_AMD_PROPRIETARY || d.driverID == VK_DRIVER_ID_AMD_OPEN_SOURCE;
+    }
+    g_vk.half_floats = f12.shaderFloat16 && b->shaderInt16;
     if (g_vk.placed_heap) { placed.pNext = f.pNext; f.pNext = &placed; }
     if (g_pw_enabled) { pidf.presentId = VK_TRUE, pwf.presentWait = VK_TRUE, pwf.pNext = f.pNext; f.pNext = &pidf; }
     if (g_vk.dyn_blend && !h->independentBlend) g_vk.dyn_blend = false;
@@ -1887,7 +1896,7 @@ static void hold_make(const TexBackend *src, TexBackend *dst) {
     VmaAllocationCreateInfo ai = {.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE};
     *dst = (TexBackend){.format = src->format, .base_type = VK_IMAGE_VIEW_TYPE_2D, .width = src->width, .height = src->height,
                         .depth = 1, .layers = 1, .levels = 1, .samples = 1, .aspect = VK_IMAGE_ASPECT_COLOR_BIT, .scalable = src->scalable,
-                        .sx = src->sx, .sy = src->sy, .gpu_owned = true, .uploaded = true};
+                        .sx = src->sx, .sy = src->sy, .fx = src->fx, .fy = src->fy, .gpu_owned = true, .uploaded = true};
     VK_CHECK(vmaCreateImage(g_vk.vma, &ci, &ai, &dst->image, &dst->mem, NULL));
     vk_image_init_layout(vk_cmd(), dst->image, VK_IMAGE_ASPECT_COLOR_BIT);
 }

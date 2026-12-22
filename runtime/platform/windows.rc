@@ -19,8 +19,8 @@ BEGIN
             VALUE "FileDescription", "Super Odyssey PC Recomp SMOO"
             VALUE "ProductName", "Super Odyssey PC Recomp SMOO"
             VALUE "InternalName", "SuperOdysseyRecomp"
-            VALUE "FileVersion", "1.5.1.1"
-            VALUE "ProductVersion", "1.5.1.1"
+            VALUE "FileVersion", "1.5.2.1"
+            VALUE "ProductVersion", "1.5.2.1"
             VALUE "OriginalFilename", "SuperOdysseyRecomp.exe"
             VALUE "LegalCopyright", "MIT License. Not affiliated with Nintendo."
         END

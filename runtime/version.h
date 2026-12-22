@@ -1,8 +1,8 @@
 // The app's version: the updater compares it with the newest release's tag (runtime/updater.c). Keep it the same as
 // runtime/platform/windows.rc's FILEVERSION / ProductVersion (make dist checks). The 4th part is this fork's own:
-// upstream's 1.5.1 plus the SMOO-Plus line.
+// upstream's 1.5.2 plus the SMOO-Plus line.
 #pragma once
-#define APP_VERSION "1.5.1.1"
+#define APP_VERSION "1.5.2.1"
 
 // Where updates come from: the GitHub repository ("owner/name") whose releases carry the Windows zip
 // (make dist: "Super Odyssey PC Recomp SMOO-<version>-windows.zip"). This fork's own repository, not upstream's: the
