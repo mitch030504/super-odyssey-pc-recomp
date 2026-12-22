@@ -15,15 +15,14 @@
 ## This fork: SMOO
 
 **Super Odyssey PC Recomp SMOO** (version **1.5.2.1**) is this fork's own app: upstream's **Super Odyssey PC Recomp
-1.5.1** plus **SMOO-Plus SR-1.0.0**, online co-op for *Super Mario Odyssey*. It has its own name, its own data folder and
+1.5.2** plus **SMOO-Plus**, online co-op for *Super Mario Odyssey*. It has its own name, its own data folder and
 its own updates ([Releases](https://github.com/mitch030504/super-odyssey-pc-recomp/releases)), so it never reads, moves
 or deletes an upstream install's data - both can sit on the same PC.
 
-- **The mod** is the recomp fork build of SMOO-Plus, release
-  [`sr-1.0.0-recomp.1`](https://github.com/mitch030504/SMOO-Plus/releases/tag/sr-1.0.0-recomp.1): SMOO-Plus SR-1.0.0
-  with the first-boot crash fixed and LibHakkun's memory aliases at 64 KB-aligned addresses (needed on Windows),
-  built by the mod's own CI. The app knows that build and runs it as the game's fourth
-  module.
+- **The mod** is SMOO-Plus's recomp build, release
+  [`recomp-1.0`](https://github.com/mitch030504/SMOO-Plus/releases/tag/recomp-1.0): shared moons, coins and checkpoints,
+  **Hide & Seek, Sardines and Freeze Tag**, for game versions 1.0.0 and 1.4.1 (they play together), built by the mod's own
+  CI. How to play: [docs/smoo-plus.md](docs/smoo-plus.md).
 - **Turning it on**: **Settings > Mods & Online > Online multiplayer (SMOO-Plus)** - off by default. Switched on, the app
   downloads that release for you (from its GitHub release, checked against pinned checksums), and the next start builds
   its game code (a few minutes, once). It works with game versions **1.0.0** and **1.4.1**. The release can't ship inside the app: it holds
