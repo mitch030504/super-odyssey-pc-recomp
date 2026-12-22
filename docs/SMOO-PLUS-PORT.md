@@ -12,7 +12,7 @@ the same servers. Owner's decisions:
 - Run the **official release `subsdk4`**, recompiled like the game's own modules (no rewrite).
 - **0.6.0-pre** first: the full features, protocol family 1, server KleinTimmi/Smoo-Plus-Server 0.5-pre. SR-1.0.0
   later.
-- **Game 1.0.0** first; 1.4.1 is a later project.
+- **Game 1.0.0** first; 1.4.1 followed on 2026-12-22 (last section).
 
 ## Why lift the binary
 
@@ -137,7 +137,7 @@ the same servers. Owner's decisions:
   window is upstream's; Linux and Windows keep rtld at 0x6FFF000000.)
 - Untested: twists and gamemodes in play (in 0.6.0-pre neither patches game code at run time: every site is written
   at boot), the mod's settings window.
-- Later: game 1.4.1.
+- Game 1.4.1: done, see the last section.
 
 **Switched to SR-1.0.0 (owner, 2026-11-30)**, the newest official release (speedrun-only: shared moons, checkpoints
 and regional coins, scenario sync, no gamemodes, twists or capture sync), keeping 0.6.0-pre recognised. The default
@@ -386,3 +386,20 @@ is written next to the exe; `wineserver -k` with that prefix after a timed run).
   on macOS 15.8 and 26.7 found the reserved range that kept the app with the rtld slot at 0x6FFF000000 from starting.
 - *Not verified:* playing on a Mac (no Mac here: the mod's menus through Metal, a connection); the whole game with a GPU on real Windows hardware (none here: the game ran
   under Proton, the Windows-specific runtime parts natively on the CI's Windows machine).
+
+## The recomp's own build, for game 1.0.0 and 1.4.1 (2026-12-22)
+
+Branch `recomp` of mitch030504/SMOO-Plus: SR-1.0.0 with Hide & Seek, Sardines and Freeze Tag, safe receiving, and one
+source for both game versions (`GAME_141` / `SMO_141`). Each version has its own `subsdk4`, manifest
+(`data/mods/smoo-plus/recomp-1.0-game100.json`, `-game141.json`) and download; the app takes the one for the game files
+it finds.
+
+- **Compatible with the smoo.it servers.** The client marks its connect packet's `maxPlayerCount` (`0x5EPG`: protocol,
+  game version), a field no other client or server reads. A server that knows it answers with its features after the
+  init reply; one that says nothing counts as 1.0.0, and 1.4.1's own outfits are then never sent.
+- **1.4.1's addresses** are in the mod's `syms141/smo130.sym`. Structures that changed: GameDataFile, GameDataHolder,
+  GameConfigData, GraphicsSystemInfo, WipeSimple, HakoniwaSequence, StageScene, the pause menu and swkbd's
+  KeyboardConfig (0x400 bytes in 1.0.0's SDK, 0x4d0 in 1.4.1's; `runtime/hle/swkbd.c` knows both).
+- **Moons, regional coins and checkpoints have the same ids** in both versions' game data, so they sync between them.
+- Not in the 1.4.1 build: debug shapes and the HtmlViewer hook. The Mod Menu takes the VR goggles guide's place.
+- A snapshot filter's first use ever is black until its shader is built. Freeze Tag builds its own when it starts.
